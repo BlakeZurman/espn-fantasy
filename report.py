@@ -104,6 +104,19 @@ def status_tag(c) -> str:
     return ""
 
 
+# ESPN's lineup order, and the names ESPN shows for flex slots.
+SLOT_ORDER = ["QB", "TQB", "RB", "RB/WR", "WR", "WR/TE", "TE", "RB/WR/TE", "OP", "D/ST", "K", "P", "HC"]
+SLOT_LABELS = {"RB/WR/TE": "FLEX", "OP": "OP"}
+
+
+def slot_order(slot: str) -> int:
+    return SLOT_ORDER.index(slot) if slot in SLOT_ORDER else len(SLOT_ORDER)
+
+
+def slot_label(slot: str) -> str:
+    return SLOT_LABELS.get(slot, slot)
+
+
 def proj_text(value) -> str:
     return "0.0 (no role projected)" if value == 0 else num(value)
 
@@ -170,7 +183,7 @@ def decision_card(d) -> str:
             f'<td style="width:50%;vertical-align:top;padding-left:8px;border-left:1px solid {LINE}">'
             f'{player_column(a, lean_alt) if a else p("No eligible bench player.", MUTED, 13)}</td></tr></table>')
     reasons = "".join(p("&rarr; " + e(x), INK, 14, margin="8px 0 0") for x in d["reasons"])
-    return box(p(f"<b>{e(d['slot'])}</b>", ACCENT, 13, margin="0 0 6px") + flags + cols + reasons, WARN)
+    return box(p(f"<b>{e(slot_label(d['slot']))}</b>", ACCENT, 13, margin="0 0 6px") + flags + cols + reasons, WARN)
 
 
 def lineup_html(r) -> str:
@@ -186,7 +199,7 @@ def lineup_html(r) -> str:
         why = f" ({e(b['reason'])})" if b["reason"] else ""
         todo.append(f"Bench <b>{e(b['name'])}</b>{why}")
     for s in ch["start"]:
-        todo.append(f"Start <b>{e(s['name'])}</b> at {e(s['slot'])} ({num(s['projected'])} projected)")
+        todo.append(f"Start <b>{e(s['name'])}</b> at {e(slot_label(s['slot']))} ({num(s['projected'])} projected)")
     for d in lu["decisions"]:
         s = d["starter"]
         if s.get("availability") == "uncertain":
@@ -196,7 +209,7 @@ def lineup_html(r) -> str:
     week_holes = [h for h in r["waivers"]["holes"] if h["week"] == r["week"]]
     for h in week_holes:
         opts = ", ".join(f"{e(o['player_name'])} ({e(o['nfl_team'])})" for o in h["options"]) or "none found"
-        todo.append(f"No available {e(h['position'])} this week. Pick up one of: {opts}")
+        todo.append(f"No available {e(slot_label(h['position']))} this week. Pick up one of: {opts}")
     body += h2("Do this")
     body += box("".join(p("&bull; " + t, margin="0 0 6px") for t in todo) if todo
                 else p("Nothing to change: your lineup matches the projections.", GOOD), ACCENT)
@@ -213,9 +226,9 @@ def lineup_html(r) -> str:
                   MUTED, 13)
         body += "".join(p("&bull; " + e(n), margin="0 0 4px", size=14) for n in notes)
 
-    rows = [[e(d["slot"]), e(d["starter"]["name"]) + status_tag(d["starter"]),
+    rows = [[e(slot_label(d["slot"])), e(d["starter"]["name"]) + status_tag(d["starter"]),
              num(d["starter"]["projected"]), matchup_text(d["starter"])]
-            for d in sorted(lu["decisions"], key=lambda d: d["slot"])]
+            for d in sorted(lu["decisions"], key=lambda d: (slot_order(d["slot"]), -(d["starter"]["projected"] or 0)))]
     body += h2("Starting lineup")
     body += table(["Slot", "Player", "Proj", "Matchup"], rows, ["left", "left", "right", "left"])
     return page(f"Week {r['week']} lineup", f"{r['league']['league_name']} · {teams.get(str(r['team_id']), '')}",
@@ -271,7 +284,7 @@ def waivers_html(r, extra) -> str:
         rows = []
         for h in w["holes"]:
             opts = ", ".join(f"{e(o['player_name'])} ({num(o['value'])})" for o in h["options"]) or "none found"
-            rows.append([str(h["week"]), e(h["position"]), f"{h['have']} of {h['need']}", opts])
+            rows.append([str(h["week"]), e(slot_label(h["position"])), f"{h['have']} of {h['need']}", opts])
         body += table(["Week", "Slot", "Available", "Best options (value)"], rows)
 
     body += h2("Hidden value")

@@ -28,6 +28,16 @@ def test_lineup_report_has_actions_and_lineup(result):
         assert d["starter"]["name"].replace("'", "&#x27;") in html
 
 
+def test_starting_lineup_follows_espn_order(result):
+    import re
+    html = lineup_html(result)
+    table = html.split("Starting lineup", 1)[1].split("How to read this", 1)[0]
+    slots = [s for s in re.findall(r'<td style="text-align:left[^"]*">([^<]+)</td>', table)
+             if s in ("QB", "RB", "WR", "TE", "FLEX", "D/ST", "K")]
+    expected = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "D/ST", "K"]
+    assert slots == [s for s in expected if s in slots]
+
+
 def test_waivers_report_lists_hidden_value(result):
     html = waivers_html(result, {})
     assert "Hidden value" in html
