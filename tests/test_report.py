@@ -31,7 +31,7 @@ def test_lineup_report_has_actions_and_lineup(result):
 def test_starting_lineup_follows_espn_order(result):
     import re
     html = lineup_html(result)
-    table = html.split("Starting lineup", 1)[1].split("How to read this", 1)[0]
+    table = html.split("Starting lineup", 1)[1].split("Data pulled", 1)[0]
     slots = [s for s in re.findall(r'<td style="text-align:left[^"]*">([^<]+)</td>', table)
              if s in ("QB", "RB", "WR", "TE", "FLEX", "D/ST", "K")]
     expected = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "D/ST", "K"]

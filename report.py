@@ -131,16 +131,9 @@ def matchup_text(card) -> str:
 
 
 def footer(r) -> str:
-    acc = r["evidence"]["projection_accuracy"]
-    rows = [[e(a["position"]), num(a["mae"]), num(a["bias"], 2), str(a["n"])] for a in acc]
-    return (h2("How to read this") +
-            p("ESPN's projections are the baseline. This season they have missed by the amounts below, so "
-              "a gap of a few points is close to a coin flip. Usage numbers (snap share, targets, expected "
-              "points) come from nflverse; expected points (xFP) is what a player's opportunities are "
-              "usually worth, regardless of how they actually scored.", MUTED, 13) +
-            table(["Position", "Avg miss (pts)", "Bias", "Player-weeks"], rows, ["left", "right", "right", "right"]) +
-            p(f"Data as of {e(r['run_date'])}, analyzed {e(r['generated_at'])}. Opponent rank: 1 = toughest "
-              f"matchup for that position, 32 = easiest.", MUTED, 12))
+    # generated_at is local time where the pipeline ran (Eastern on GitHub Actions and this PC).
+    when = datetime.fromisoformat(r["generated_at"]).strftime("%a %b %d, %I:%M %p").replace(" 0", " ")
+    return p(f"Data pulled {e(when)} ET.", MUTED, 12, margin="24px 0 0")
 
 
 # ---------- lineup report ----------
