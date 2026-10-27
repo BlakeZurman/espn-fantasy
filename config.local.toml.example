@@ -1,0 +1,6 @@
+# Copy to config.local.toml (git-ignored) only if the league ever needs auth.
+# Values come from your browser cookies on fantasy.espn.com.
+
+[auth]
+espn_s2 = ""
+swid = "{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}"

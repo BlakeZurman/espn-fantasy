@@ -1,0 +1,14 @@
+# League identity and extraction options. No secrets here: cookies go in
+# config.local.toml (git-ignored), see config.local.toml.example.
+
+[league]
+league_id = 712518907
+season = 2026
+my_team_id = 12
+
+[extract]
+output_dir = "output"
+# ESPN position filters passed to League.free_agents(position=...)
+free_agent_positions = ["QB", "RB", "WR", "TE", "K", "D/ST"]
+# Max players returned per position (ESPN sorts by percent owned, descending)
+free_agents_per_position = 100

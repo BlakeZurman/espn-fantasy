@@ -1,0 +1,98 @@
+# Plan: ESPN fantasy start/sit and waiver analytics
+
+## Recommendation: scheduled email report, not an app
+
+You make two decisions a week, at predictable times: waivers (Tuesday/Wednesday) and lineup
+(Thursday/Sunday). A report that arrives when each decision is due beats an app you have to
+remember to open, and it needs no hosting, login, or UI maintenance.
+
+- One Python pipeline: **extract -> analyze -> render HTML -> email**.
+- Analytics live in a plain module, separate from delivery, so a small app (e.g. Streamlit)
+  can reuse them later if you want interactive what-ifs.
+
+## Guiding idea: ESPN projections are the baseline, not the answer
+
+ESPN's quick lineup already starts the highest projections, so the report should not repeat that.
+Its job is to **triage**: find the few decisions that deserve attention, then put the evidence
+for each on one card.
+
+### When a lineup decision gets flagged ("needs attention")
+- **Close call**: a starter's projection is within a few points of the best bench alternative
+  for that slot (threshold tuned from how far off ESPN's projections have been this season).
+- **Injury risk**: the starter is Q/D/O, or a game-time decision.
+- **Projection disagrees with usage**: the projection is well above or below what the player's
+  recent snaps/targets/carries support.
+- **Missing or stale data**: no projection, bye, or just traded.
+
+Everything else gets one line: "start as ESPN projects."
+
+### Research card for each flagged decision (side-by-side for the two players)
+| Signal | Source |
+|---|---|
+| ESPN projection, and ESPN's average miss for this position this season | ESPN (extract) |
+| Last-3-week usage: snap %, targets/target share, carries, red-zone looks | nflverse (snap counts, weekly stats) |
+| Expected fantasy points vs actual (usage-based "deserved" points) | nflverse ff_opportunity |
+| Opponent rank vs position | ESPN positional ratings |
+| Anytime-TD odds (game-script / scoring expectation proxy) | ESPN player news `bets` |
+| Latest news blurb (injury, role change) | ESPN player news (Rotowire feed) |
+| Lean: which player the evidence favors, and why, in one sentence | rules in `analytics/` |
+
+## Waivers: hidden value, not just "most owned"
+
+- **Usage outrunning production**: rising snap %/target share or expected points above actual
+  points, still low % owned. These are the "buy before the breakout" adds.
+- **Opportunity openings**: a starter on the same NFL team/position is OUT or on IR, so the
+  backup's role grows.
+- **Schedule**: soft upcoming matchups and coverage for my bye-week and injury holes.
+- **Fit for my roster**: projected gain over my weakest player at that position.
+- Same research card format for the top few.
+
+## League drop monitor
+
+Watch for players of value that another team in the league drops, while they sit on waivers.
+
+- "Value" = season points rank, expected points, % owned, or a recent usage spike.
+- **Access note**: ESPN's league activity feed (`recent_activity`) returned `ESPNAccessDenied`
+  without cookies. Two ways forward (decision needed):
+  1. **Snapshot diff (no cookies)**: run a light roster check daily; a player on a fantasy roster
+     yesterday who is now a free agent was dropped. Catches drops within a day; no timestamps or
+     trade detail.
+  2. **Add espn_s2/SWID** in `config.local.toml`: exact add/drop/trade feed with timestamps.
+- Alerts go out only when a valuable drop happens (separate short email).
+
+## Phases
+
+### Phase 1: Extraction (done 2026-10-27)
+- Upcoming-week projections for every rostered player (`box_scores(current_week)` lineups).
+- Weekly history for top free agents via `League.player_info(playerId=[...])`, batched.
+- Opponent and positional rank for the upcoming week.
+- ESPN player news + bets for flagged players only (one call per player).
+- nflverse data via `nflreadpy`: snap counts, weekly player stats, ff_opportunity. Joined to ESPN
+  through the `espn_id` column in nflverse's player table (unmatched players are listed, never
+  dropped).
+- Roster snapshots kept per run for the drop monitor and ownership trends.
+
+### Phase 2: Analytics module (`analytics/`), with pytest tests on saved CSVs
+- Projection accuracy by position (ESPN projected vs actual, completed weeks).
+- Triage rules, research cards, and the "lean" logic for start/sit.
+- Hidden-value waiver scoring.
+- Drop detection and value check.
+
+### Phase 3: Report
+- `report.py --type lineup|waivers|drops` renders one self-contained HTML email (phone-readable),
+  with detail CSVs attached.
+
+### Phase 4: Delivery and schedule
+- Email via Gmail SMTP with an app password in `config.local.toml` / a secret.
+- Runtime: GitHub Actions cron (runs with the PC off) or Windows Task Scheduler.
+- Cadence: Tuesday 8 AM (waivers), Thursday noon and Sunday 10 AM ET (lineup), daily light
+  check for drops.
+
+### Later (optional)
+- Plain-English write-up of each research card by Claude (needs an Anthropic API key; small cost
+  per report).
+- Streamlit app on top of `analytics/` for lineup what-ifs.
+
+## Decisions
+- Drop monitor: **snapshot diff, no cookies** (decided 2026-10-27).
+- Open: recipient email address and schedule runtime (Phase 4).
