@@ -104,6 +104,23 @@ def status_tag(c) -> str:
     return ""
 
 
+# NFL team nicknames for ESPN's abbreviations (espn_api PRO_TEAM_MAP).
+NFL_NICKNAMES = {
+    "ARI": "Cardinals", "ATL": "Falcons", "BAL": "Ravens", "BUF": "Bills", "CAR": "Panthers",
+    "CHI": "Bears", "CIN": "Bengals", "CLE": "Browns", "DAL": "Cowboys", "DEN": "Broncos",
+    "DET": "Lions", "GB": "Packers", "HOU": "Texans", "IND": "Colts", "JAX": "Jaguars",
+    "KC": "Chiefs", "LAC": "Chargers", "LAR": "Rams", "LV": "Raiders", "MIA": "Dolphins",
+    "MIN": "Vikings", "NE": "Patriots", "NO": "Saints", "NYG": "Giants", "NYJ": "Jets",
+    "PHI": "Eagles", "PIT": "Steelers", "SEA": "Seahawks", "SF": "49ers", "TB": "Buccaneers",
+    "TEN": "Titans", "WSH": "Commanders",
+}
+
+
+def team(abbrev) -> str:
+    """'PHI' -> 'Eagles' (unknown or missing values pass through)."""
+    return NFL_NICKNAMES.get(abbrev, abbrev or "")
+
+
 # ESPN's lineup order, and the names ESPN shows for flex slots.
 SLOT_ORDER = ["QB", "TQB", "RB", "RB/WR", "WR", "WR/TE", "TE", "RB/WR/TE", "OP", "D/ST", "K", "P", "HC"]
 SLOT_LABELS = {"RB/WR/TE": "FLEX", "OP": "OP"}
@@ -127,7 +144,7 @@ def matchup_text(card) -> str:
     rank, label = card.get("opponent_rank"), card.get("matchup")
     color = {"tough": BAD, "easy": GOOD}.get(label, MUTED)
     tag = f' <span style="color:{color}">({e(label)}, #{rank} of 32)</span>' if rank else ""
-    return f"vs {e(card['opponent'])}{tag}"
+    return f"vs {e(team(card['opponent']))}{tag}"
 
 
 def footer(r) -> str:
@@ -163,7 +180,7 @@ def player_column(c, highlight) -> str:
     news = (f'<div style="margin-top:6px;font-size:12px;color:{MUTED}">{e(c["latest_news"])}</div>'
             if c.get("latest_news") and c.get("latest_news") != c.get("injury_news") else "")
     return (f'<div style="font-size:15px;margin-bottom:4px">{name}{inj}</div>'
-            f'<div style="font-size:12px;color:{MUTED};margin-bottom:4px">{e(c.get("position"))} &middot; {e(c.get("nfl_team"))}</div>'
+            f'<div style="font-size:12px;color:{MUTED};margin-bottom:4px">{e(c.get("position"))} &middot; {e(team(c.get("nfl_team")))}</div>'
             f'<table role="presentation" style="width:100%;border-collapse:collapse">{rows}</table>{news}')
 
 
@@ -201,7 +218,7 @@ def lineup_html(r) -> str:
             todo.append(f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{news}{backup}")
     week_holes = [h for h in r["waivers"]["holes"] if h["week"] == r["week"]]
     for h in week_holes:
-        opts = ", ".join(f"{e(o['player_name'])} ({e(o['nfl_team'])})" for o in h["options"]) or "none found"
+        opts = ", ".join(f"{e(o['player_name'])} ({e(team(o['nfl_team']))})" for o in h["options"]) or "none found"
         todo.append(f"No available {e(slot_label(h['position']))} this week. Pick up one of: {opts}")
     body += h2("Do this")
     body += box("".join(p("&bull; " + t, margin="0 0 6px") for t in todo) if todo
@@ -254,7 +271,7 @@ def waiver_card(c, extra, week) -> str:
     td = f" &middot; anytime TD {pct(news['anytime_td_prob'])}" if news.get("anytime_td_prob") else ""
     lines = [
         p(f"<b>{e(c['player_name'])}</b> <span style='color:{MUTED}'>{e(c['position'])} &middot; "
-          f"{e(c['nfl_team'])} &middot; {num(c['percent_owned'], 0)}% owned</span>", margin="0 0 4px"),
+          f"{e(team(c['nfl_team']))} &middot; {num(c['percent_owned'], 0)}% owned</span>", margin="0 0 4px"),
         "".join(p("&bull; " + e(w), INK, 14, margin="0 0 2px") for w in why_hidden(c)),
         p(f"Expected pts/game {num(c['xfp_recent'])} &middot; ESPN week proj {proj_text(c['projected_points_week'])} "
           f"&middot; {matchup_text({'opponent': c['opponent'], 'opponent_rank': c['opponent_pos_rank'], 'matchup': rank_label(c['opponent_pos_rank']), 'on_bye': c.get('bye_week') == week})}",
@@ -288,7 +305,7 @@ def waivers_html(r, extra) -> str:
 
     body += h2("Best available by position")
     for pos, cands in w["by_position"].items():
-        rows = [[e(c["player_name"]) + (" &#9733;" if c["hidden_value"] else ""), e(c["nfl_team"]),
+        rows = [[e(c["player_name"]) + (" &#9733;" if c["hidden_value"] else ""), e(team(c["nfl_team"])),
                  num(c["percent_owned"], 0) + "%", num(c["value"]),
                  f"{c['gain_over_my_weakest']:+.1f}" if c["gain_over_my_weakest"] is not None else "-"]
                 for c in cands]
@@ -314,7 +331,7 @@ def drops_html(r) -> str:
             where = "on waivers / free agency" if d["in_free_agent_pool"] else "not on any roster"
             body += box(
                 p(f"<b>{e(d['player_name'])}</b> <span style='color:{MUTED}'>{e(d['position'])} &middot; "
-                  f"{e(d['nfl_team'])}</span>", margin="0 0 4px") +
+                  f"{e(team(d['nfl_team']))}</span>", margin="0 0 4px") +
                 p(f"Dropped by {e(teams.get(str(d['from_team_id']), d['from_team_id']))}; {where}.", size=14) +
                 p(f"Expected pts/game {num(d.get('xfp_recent'))} &middot; snap share {pct(d.get('snap_pct_recent'))} "
                   f"&middot; {num(d.get('owned_before'), 0)}% owned before the drop", MUTED, 13),

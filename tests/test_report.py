@@ -38,6 +38,12 @@ def test_starting_lineup_follows_espn_order(result):
     assert slots == [s for s in expected if s in slots]
 
 
+def test_nfl_teams_show_nicknames():
+    from report import matchup_text, team
+    assert team("PHI") == "Eagles" and team("WSH") == "Commanders" and team(None) == ""
+    assert matchup_text({"opponent": "SF", "opponent_rank": 3, "matchup": "tough"}).startswith("vs 49ers")
+
+
 def test_waivers_report_lists_hidden_value(result):
     html = waivers_html(result, {})
     assert "Hidden value" in html
