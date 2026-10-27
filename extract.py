@@ -114,6 +114,10 @@ def league_info_rows(league: League, completed_weeks: list) -> list:
         "regular_season_matchups": s.reg_season_count,
         "playoff_team_count": s.playoff_team_count,
         "current_scoring_period": league.current_week,
+        "final_scoring_period": league.finalScoringPeriod,
+        # ESPN moves scoringPeriodId past the final period once the last week is played
+        # (the finished 2025 season reads 19 with a final period of 17).
+        "season_complete": league.scoringPeriodId > league.finalScoringPeriod,
         "completed_weeks": "|".join(map(str, completed_weeks)),
         "faab": s.faab,
         "acquisition_budget": s.acquisition_budget,

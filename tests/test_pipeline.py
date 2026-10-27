@@ -27,6 +27,23 @@ def test_fingerprint_ignores_noise_but_catches_new_news():
     assert lineup_fingerprint(news) != lineup_fingerprint(BASE)
 
 
+def test_season_over_detection_and_email():
+    from pipeline import is_season_over, season_over_html
+    info = {"season": "2026", "league_name": "The Boys V2.0", "final_scoring_period": "17"}
+    assert not is_season_over({**info, "season_complete": "False"})
+    assert is_season_over({**info, "season_complete": "True"})
+    html = season_over_html(info)
+    assert "2026 fantasy season is complete" in html and "Enable workflow" in html
+
+
+def test_github_output(tmp_path, monkeypatch):
+    from pipeline import github_output
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    github_output("season_over", "true")
+    assert out.read_text() == "season_over=true\n"
+
+
 def test_subjects():
     assert subject("lineup", BASE) == "Week 8 lineup: 1 to review, 52% to win"
     assert subject("waivers", BASE) == "Week 8 waivers: 2 hidden-value adds, need TE"

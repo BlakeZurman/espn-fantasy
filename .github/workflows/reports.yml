@@ -20,6 +20,10 @@ concurrency:
   group: fantasy-reports
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: write   # lets the workflow disable itself when the season ends
+
 jobs:
   report:
     runs-on: ubuntu-latest
@@ -54,11 +58,20 @@ jobs:
           esac
 
       - name: Run pipeline
+        id: pipeline
         run: python pipeline.py ${{ steps.job.outputs.args }}
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           REPORT_TO: ${{ secrets.REPORT_TO }}
+
+      # After the final week, pipeline.py sends one "season complete" email and reports
+      # season_over; this turns the schedule off until it's re-enabled next season.
+      - name: Turn off schedule after the season
+        if: steps.pipeline.outputs.season_over == 'true'
+        run: gh workflow disable reports.yml --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - uses: actions/cache/save@v4
         if: always()

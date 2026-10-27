@@ -12,8 +12,10 @@ email's fingerprint) lives in state/, which GitHub Actions carries over with act
 """
 
 import argparse
+import csv
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -21,12 +23,15 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from html import escape as e
+
 from extract import ROOT, load_config
 from notify import send
 
 STATE = ROOT / "state"
 SNAPSHOTS = STATE / "rosters"
 FINGERPRINT = STATE / "last-lineup.txt"
+SEASON_OVER = STATE / "season-over.txt"  # the "season complete" email was sent
 KEEP_SNAPSHOT_DAYS = 21
 
 
@@ -49,6 +54,35 @@ def save_snapshot(out_dir: Path, run_date: str) -> None:
     for f in SNAPSHOTS.glob("*-rosters.csv"):
         if f.name[:10] < cutoff:
             f.unlink()
+
+
+def league_info(out_dir: Path, run_date: str) -> dict:
+    with (out_dir / f"{run_date}-league-info.csv").open(encoding="utf-8-sig", newline="") as f:
+        return {row["setting"]: row["value"] for row in csv.DictReader(f)}
+
+
+def is_season_over(info: dict) -> bool:
+    return info.get("season_complete") == "True"
+
+
+def season_over_html(info: dict) -> str:
+    from report import page, p, MUTED
+    body = (p(f"The {e(info['season'])} fantasy season is complete, so the scheduled reports have "
+              f"turned themselves off. Nothing else will be sent.") +
+            p("To start them again next season:", margin="16px 0 6px") +
+            p("1. In <b>config.toml</b>, change <b>season</b> to the new year and push.", margin="0 0 4px") +
+            p("2. On GitHub: Actions &rarr; Fantasy reports &rarr; <b>Enable workflow</b>.", margin="0 0 4px") +
+            p("3. Delete the GitHub Actions cache named <b>state-&hellip;</b> (Actions &rarr; Caches) "
+              "so last season's rosters aren't compared with the new ones.", MUTED, 13, margin="0 0 4px"))
+    return page("Season complete", info["league_name"], body)
+
+
+def github_output(name: str, value: str) -> None:
+    """Pass a value to later workflow steps (no-op outside GitHub Actions)."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{name}={value}\n")
 
 
 def lineup_fingerprint(r: dict) -> str:
@@ -87,6 +121,21 @@ def main() -> int:
     out_dir.mkdir(exist_ok=True)
     run_date = date.today().isoformat()
     weekday = datetime.now(ZoneInfo("America/New_York")).strftime("%a")
+
+    # Cheap check first: once the fantasy season is over, say so once and stop.
+    run("extract.py", "--only", "league-info")
+    info = league_info(out_dir, run_date)
+    if is_season_over(info):
+        print(f"\nSeason complete (scoring period past {info['final_scoring_period']}).")
+        if not SEASON_OVER.exists():
+            print("season over: " + send(f"{info['league_name']}: season complete, reports paused",
+                                         season_over_html(info), [], out_dir / f"{run_date}-email-season-over.eml",
+                                         args.dry_run))
+            if not args.dry_run:
+                STATE.mkdir(exist_ok=True)
+                SEASON_OVER.write_text(run_date)
+        github_output("season_over", "true")
+        return 0
 
     restore_snapshots(out_dir)
     run("extract.py")

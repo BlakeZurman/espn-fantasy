@@ -46,3 +46,7 @@ One-time setup:
    GitHub mobile app).
 
 Without the secrets the runs still work; reports are saved as run artifacts instead of emailed.
+
+**End of season:** the first run after the final fantasy week sends one "season complete" email
+and disables the workflow. Next season: change `season` in `config.toml`, push, then Actions >
+Fantasy reports > Enable workflow (and delete the old `state-...` cache under Actions > Caches).
