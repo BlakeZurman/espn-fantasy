@@ -12,3 +12,16 @@ output_dir = "output"
 free_agent_positions = ["QB", "RB", "WR", "TE", "K", "D/ST"]
 # Max players returned per position (ESPN sorts by percent owned, descending)
 free_agents_per_position = 100
+
+[analytics]
+# Weeks in the "recent" usage window
+recent_weeks = 3
+# A lineup decision is a close call when the lower-projected player outscores the
+# higher one at least this often (from ESPN's error history; 0.30 is about a 5-point gap)
+close_call_flip_prob = 0.30
+# Waivers: candidates shown per position, and the "low owned" cutoff (ESPN % owned)
+waiver_top_n = 5
+low_owned_pct = 25
+# Drop monitor: a dropped player is worth an alert if either is true
+drop_alert_min_xfp = 8.0
+drop_alert_min_owned_pct = 30

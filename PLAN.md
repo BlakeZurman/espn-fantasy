@@ -72,7 +72,22 @@ Watch for players of value that another team in the league drops, while they sit
   dropped).
 - Roster snapshots kept per run for the drop monitor and ownership trends.
 
-### Phase 2: Analytics module (`analytics/`), with pytest tests on saved CSVs
+### Phase 2: Analytics module (done 2026-10-27)
+
+Findings from the 2026 data (weeks 1-7) that shaped the design:
+- ESPN projection error: MAE 4.2-5.7 points by position, near-zero bias, SD about 7 (skill)
+  and 5 (K, D/ST).
+- Blending ESPN projections with usage-based expected points made them worse at every weight,
+  and no usage signal predicted where ESPN misses for rostered players. So the lineup lean
+  never second-guesses a clear projection gap.
+- Within ~5 projected points the lower player wins 36-41% of the time. Close calls are decided
+  by matchup win probability (projection + volatility vs the opponent's projected total), and
+  flagged only when they move it by less than 2 points or flip the lean.
+- For predicting next-week points, recent xFP beats recent actual points (corr 0.61 vs 0.57;
+  0.46 vs 0.40 among waiver-tier players). Waivers rank on xFP.
+- ESPN opponent rank 1 = toughest matchup (verified against points allowed).
+
+Original scope:
 - Projection accuracy by position (ESPN projected vs actual, completed weeks).
 - Triage rules, research cards, and the "lean" logic for start/sit.
 - Hidden-value waiver scoring.

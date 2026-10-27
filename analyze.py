@@ -1,0 +1,123 @@
+"""Run the analytics on an extract and save results for the report.
+
+Usage: python analyze.py [YYYY-MM-DD]   (defaults to the latest full run in output_dir)
+
+Writes output/<date>-analysis.json (everything the report needs) and
+output/<date>-analysis-waiver-candidates.csv (every free agent with scores and flags).
+"""
+
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import polars as pl
+
+from analytics import accuracy, drops, lineup, waivers
+from analytics.data import load_run, load_snapshot, run_dates
+from analytics.usage import usage_summary, usage_weekly
+from extract import ROOT, load_config
+
+
+def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
+    a_cfg, team_id = cfg["analytics"], cfg["league"]["my_team_id"]
+    data = load_run(out_dir, run_date)
+    info = {r["setting"]: r["value"] for r in data["league-info"].iter_rows(named=True)}
+    current_week = int(info["current_scoring_period"])
+
+    weekly = usage_weekly(data)
+    usage = usage_summary(weekly, current_week - 1, a_cfg["recent_weeks"])
+    acc = accuracy.accuracy_by_position(data["player-weeks"])
+    rated = pl.concat([data["upcoming-lineups"].select("opponent", "position", "opponent_pos_rank"),
+                       data["free-agents"].select("opponent", "position", "opponent_pos_rank")])
+    vol = lineup.volatility(data["player-weeks"], weekly)
+
+    review = lineup.review(data, team_id, acc, usage, vol, a_cfg["close_call_flip_prob"], now)
+    holes = waivers.roster_holes(data["rosters"], data["roster-slots"], team_id, current_week)
+    cands = waivers.candidates(data, usage, team_id, a_cfg["low_owned_pct"])
+    short = waivers.shortlist(cands, holes, a_cfg["waiver_top_n"])
+
+    earlier = [d for d in run_dates(out_dir) if d < run_date]
+    if earlier:
+        changes = drops.roster_changes(load_snapshot(out_dir, earlier[-1]), data["rosters"])
+        dropped = drops.valuable_drops(changes, usage, data["free-agents"],
+                                       a_cfg["drop_alert_min_xfp"], a_cfg["drop_alert_min_owned_pct"])
+        drop_result = {"compared_to": earlier[-1], "changes": changes.to_dicts(), "dropped": dropped.to_dicts()}
+    else:
+        drop_result = {"compared_to": None, "changes": [], "dropped": []}
+
+    cands.write_csv(out_dir / f"{run_date}-analysis-waiver-candidates.csv", include_bom=True)
+    waiver_cols = ["player_id", "player_name", "position", "nfl_team", "percent_owned", "injury_status",
+                   "value", "gain_over_my_weakest", "my_weakest", "projected_points_week", "opponent",
+                   "opponent_pos_rank", "xfp_recent", "fp_recent", "snap_pct_recent", "snap_pct_trend",
+                   "target_share_recent", "target_share_trend", "usage_beats_production", "rising_role",
+                   "role_opening", "out_teammates", "hidden_value"]
+    return {
+        "run_date": run_date, "generated_at": now.isoformat(timespec="minutes"),
+        "league": info, "week": current_week, "team_id": team_id,
+        "evidence": {
+            "projection_accuracy": acc.to_dicts(),
+            "opponent_rank_direction": accuracy.opponent_rank_direction(data["nfl-stats"], rated).to_dicts(),
+            "usage_blend_backtest": accuracy.backtest_blend(data["player-weeks"], weekly).to_dicts(),
+        },
+        "lineup": review,
+        "waivers": {
+            "holes": short["hole_fills"],
+            "by_position": {pos: df.select(waiver_cols).to_dicts() for pos, df in short["by_position"].items()},
+            "hidden": short["hidden"].select(waiver_cols).to_dicts(),
+        },
+        "drops": drop_result,
+    }
+
+
+def print_summary(r: dict) -> None:
+    lu = r["lineup"]
+    print(f"\nWeek {r['week']} lineup: projected {lu['my_projected']} vs {lu['opponent_projected']} "
+          f"(win probability {lu['win_probability']:.0%})")
+    ch = lu["changes"]
+    for s in ch["start"]:
+        print(f"  START {s['name']} at {s['slot']} ({s['projected']})")
+    for b in ch["bench"]:
+        print(f"  BENCH {b['name']} ({b['reason'] or 'lower projection'})")
+    for d in lu["decisions"]:
+        if d["needs_attention"]:
+            alt = d["alternative"]["name"] if d["alternative"] else "-"
+            print(f"  ! {d['slot']}: {d['starter']['name']} vs {alt} -> lean {d['lean']}")
+            for line in d["flags"] + d["reasons"]:
+                print(f"      {line}")
+
+    print("\nRoster holes:")
+    for h in r["waivers"]["holes"] or [{"week": "-", "position": "none", "options": []}]:
+        opts = ", ".join(o["player_name"] for o in h["options"])
+        print(f"  week {h['week']} {h['position']}: {opts}")
+    print("Hidden-value free agents:")
+    for c in r["waivers"]["hidden"][:6]:
+        why = [k for k in ("usage_beats_production", "rising_role", "role_opening") if c[k]]
+        print(f"  {c['player_name']} ({c['position']}, {c['nfl_team']}, {c['percent_owned']}% owned) "
+              f"xFP {c['xfp_recent']}: {', '.join(why)}")
+
+    dr = r["drops"]
+    if dr["compared_to"] is None:
+        print("\nDrop monitor: no earlier roster snapshot yet (run `python extract.py --only rosters` daily).")
+    else:
+        alerts = [d for d in dr["dropped"] if d["alert"]]
+        print(f"\nDrop monitor vs {dr['compared_to']}: {len(dr['dropped'])} dropped, {len(alerts)} worth a look")
+        for d in alerts:
+            print(f"  {d['player_name']} ({d['position']}) dropped by team {d['from_team_id']}, xFP {d['xfp_recent']}")
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    cfg = load_config()
+    out_dir = ROOT / cfg["extract"]["output_dir"]
+    run_date = sys.argv[1] if len(sys.argv) > 1 else run_dates(out_dir, "upcoming-lineups")[-1]
+    result = analyze(out_dir, run_date, cfg, datetime.now())
+    path = out_dir / f"{run_date}-analysis.json"
+    path.write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+    print(f"Wrote {path.name} and {run_date}-analysis-waiver-candidates.csv")
+    print_summary(result)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

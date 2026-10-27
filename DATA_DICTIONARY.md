@@ -52,8 +52,8 @@ stat IDs in the player's breakdown that espn_api cannot name (does not affect po
 
 **free-agents** (matchup columns): `opponent`, `opponent_pos_rank` and `game_time_local` are for
 `projection_week`. `opponent_pos_rank` is ESPN's positional rating of the opponent vs this
-position (1-32; null = no rating). **Unverified**: whether 1 means toughest or easiest; Phase 2
-will check it against points allowed. `game_time_local` is in the extracting machine's time zone.
+position (1-32; null = no rating). **1 = toughest** (fewest points allowed to the position),
+32 = easiest: verified against nflverse points allowed (Spearman -1.0 at every position, 2026-10-27). `game_time_local` is in the extracting machine's time zone.
 
 **free-agent-weeks**: every free agent in `free-agents` × every completed week, so a week with no
 ESPN stat entry is an explicit null row (`week_status = no_data`, e.g. unsigned or not active).
@@ -66,6 +66,19 @@ player's game has started. Same matchup columns and caveats as free-agents.
 flagged free agents. `story` can contain line breaks (quoted in the CSV). `implied_prob` is
 derived from American odds and includes the sportsbook margin. ESPN occasionally returns the
 same news item twice; it is flagged as a duplicate key and kept.
+
+**upcoming-lineups** also has `fantasy_opponent_id`: the fantasy team this team plays this week.
+
+## Analysis outputs (`analyze.py`)
+
+| File | Contents |
+|---|---|
+| `analysis.json` | Everything the report needs: evidence (projection accuracy, opponent-rank check, usage backtest), lineup review with research cards, roster holes and waiver shortlists, drop monitor |
+| `analysis-waiver-candidates.csv` | Every free agent (key `player_id`) with usage, `value`, `gain_over_my_weakest` and hidden-value flags |
+
+`value` = recent expected fantasy points (xFP) for QB/RB/WR/TE, ESPN's week projection for K
+and D/ST. Hidden value = low owned and (usage beating production, rising role, or a teammate
+out). Drop monitor compares the run's `rosters` with the most recent earlier snapshot.
 
 **nfl-\***: QB/RB/WR/TE/FB only (no K or D/ST usage data). `espn_id` comes from nflverse's
 player table and joins to ESPN `player_id`; rows without one are kept. `offense_pct`,

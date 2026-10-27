@@ -286,12 +286,14 @@ def upcoming_lineup_rows(league: League) -> list:
     week = league.current_week
     rows = []
     for box in league.box_scores(week=week):
-        for team, lineup in ((box.home_team, box.home_lineup), (box.away_team, box.away_lineup)):
+        ids = [t.team_id if t else None for t in (box.home_team, box.away_team)]
+        for team_id, opp_id, lineup in ((ids[0], ids[1], box.home_lineup), (ids[1], ids[0], box.away_lineup)):
             for p in lineup:
                 wk = p.stats.get(week, {})
                 rows.append({
                     "week": week,
-                    "team_id": team.team_id if team else None,
+                    "team_id": team_id,
+                    "fantasy_opponent_id": opp_id,
                     "player_id": p.playerId,
                     "player_name": p.name,
                     "position": blank(p.position),
@@ -361,7 +363,7 @@ COLUMNS = {
                      "projection_missing", "week_status", "unmapped_stat_ids"],
     "matchups": ["week", "home_team_id", "home_score", "home_projected", "away_team_id", "away_score",
                  "away_projected", "is_playoff", "matchup_type"],
-    "upcoming-lineups": ["week", "team_id", "player_id", "player_name", "position", "nfl_team", "lineup_slot",
+    "upcoming-lineups": ["week", "team_id", "fantasy_opponent_id", "player_id", "player_name", "position", "nfl_team", "lineup_slot",
                          "is_starter", "on_bye", "injury_status", "projected_points", "projection_missing",
                          "actual_points_so_far", "opponent", "opponent_pos_rank", "game_time_local"],
     "player-news": ["player_id", "player_name", "news_id", "published", "source", "headline", "story"],
