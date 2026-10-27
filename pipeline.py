@@ -1,36 +1,34 @@
-"""One scheduled run: refresh data, analyze, and email whichever reports this job calls for.
+"""One scheduled run: refresh data, analyze, rebuild the web pages, and send any emails.
 
 Usage:
-    python pipeline.py --job morning            # daily: drop alert if any; Tuesdays also waivers
-    python pipeline.py --job lineup             # Thursday and Saturday lineup email
-    python pipeline.py --job sunday             # lineup email only if it changed since the last one
-    python pipeline.py --job manual --reports lineup waivers drops
+    python pipeline.py --job refresh            # scheduled: rebuild the site; email only new valuable drops
+    python pipeline.py --job manual --reports lineup waivers drops   # rebuild the site and email these
     add --dry-run to save .eml files instead of sending
 
-State that must survive between runs (roster snapshots for the drop monitor, the last lineup
-email's fingerprint) lives in state/, which GitHub Actions carries over with actions/cache.
+The site is written to output/site/; the GitHub workflow pushes that folder to the public
+site repo. State that must survive between runs (roster snapshots for the drop monitor, drop
+alerts already sent) lives in state/, which GitHub Actions carries over with actions/cache.
 """
 
 import argparse
 import csv
-import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
-from datetime import date, datetime, timedelta
-from pathlib import Path
-from zoneinfo import ZoneInfo
-
+from datetime import date, timedelta
 from html import escape as e
+from pathlib import Path
 
+import report
+import website
 from extract import ROOT, load_config
 from notify import send
 
 STATE = ROOT / "state"
 SNAPSHOTS = STATE / "rosters"
-FINGERPRINT = STATE / "last-lineup.txt"
+ALERTED = STATE / "alerted-drops.txt"    # drops already emailed, one "player_id:compared_to" per line
 SEASON_OVER = STATE / "season-over.txt"  # the "season complete" email was sent
 KEEP_SNAPSHOT_DAYS = 21
 
@@ -85,19 +83,22 @@ def github_output(name: str, value: str) -> None:
             f.write(f"{name}={value}\n")
 
 
-def lineup_fingerprint(r: dict) -> str:
-    """What the lineup email would tell you to do; changes when the advice changes."""
-    lu = r["lineup"]
-    key = {
-        "changes": [(c["name"], c["slot"]) for c in lu["changes"]["start"]] + [c["name"] for c in lu["changes"]["bench"]],
-        "attention": sorted((d["slot"], d["starter"]["name"], d["lean"], d["starter"].get("availability"),
-                             d["starter"].get("injury_news")) for d in lu["decisions"] if d["needs_attention"]),
-        "holes": [(h["week"], h["position"]) for h in r["waivers"]["holes"] if h["week"] == r["week"]],
-    }
-    return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+def new_drop_alerts(r: dict) -> list[dict]:
+    """Valuable drops not emailed yet. The site refreshes several times a day against the same
+    earlier snapshot, so each drop is keyed by player and the snapshot it was found against."""
+    seen = set(ALERTED.read_text().split()) if ALERTED.exists() else set()
+    compared_to = r["drops"]["compared_to"]
+    return [d for d in r["drops"]["dropped"] if d["alert"] and f"{d['player_id']}:{compared_to}" not in seen]
 
 
-def subject(kind: str, r: dict) -> str:
+def remember_alerts(r: dict, alerts: list[dict]) -> None:
+    STATE.mkdir(exist_ok=True)
+    lines = (ALERTED.read_text().split() if ALERTED.exists() else [])
+    lines += [f"{d['player_id']}:{r['drops']['compared_to']}" for d in alerts]
+    ALERTED.write_text("\n".join(lines[-500:]) + "\n")
+
+
+def subject(kind: str, r: dict, alerts: list[dict] | None = None) -> str:
     lu, w = r["lineup"], r["waivers"]
     if kind == "lineup":
         todo = len(lu["changes"]["start"]) + sum(1 for d in lu["decisions"] if d["needs_attention"])
@@ -105,28 +106,31 @@ def subject(kind: str, r: dict) -> str:
     if kind == "waivers":
         holes = ", ".join(sorted({h["position"] for h in w["holes"] if h["week"] == r["week"]}))
         return f"Week {r['week']} waivers: {len(w['hidden'])} hidden-value adds" + (f", need {holes}" if holes else "")
-    names = ", ".join(d["player_name"] for d in r["drops"]["dropped"] if d["alert"])
-    return f"Drop alert: {names}"
+    alerts = [d for d in r["drops"]["dropped"] if d["alert"]] if alerts is None else alerts
+    if not alerts:
+        return "Drop watch: no valuable drops"
+    return "Drop alert: " + ", ".join(d["player_name"] for d in alerts)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--job", required=True, choices=["morning", "lineup", "sunday", "manual"])
-    parser.add_argument("--reports", nargs="+", choices=["lineup", "waivers", "drops"], default=["lineup"])
+    parser.add_argument("--job", required=True, choices=["refresh", "manual"])
+    parser.add_argument("--reports", nargs="*", choices=["lineup", "waivers", "drops"], default=[])
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     cfg = load_config()
     out_dir = ROOT / cfg["extract"]["output_dir"]
+    site_dir = out_dir / "site"
     out_dir.mkdir(exist_ok=True)
     run_date = date.today().isoformat()
-    weekday = datetime.now(ZoneInfo("America/New_York")).strftime("%a")
 
     # Cheap check first: once the fantasy season is over, say so once and stop.
     run("extract.py", "--only", "league-info")
     info = league_info(out_dir, run_date)
     if is_season_over(info):
         print(f"\nSeason complete (scoring period past {info['final_scoring_period']}).")
+        website.build_season_over(info, site_dir)
         if not SEASON_OVER.exists():
             print("season over: " + send(f"{info['league_name']}: season complete, reports paused",
                                          season_over_html(info), [], out_dir / f"{run_date}-email-season-over.eml",
@@ -145,31 +149,28 @@ def main() -> int:
     run("analyze.py", run_date)
     r = json.loads((out_dir / f"{run_date}-analysis.json").read_text(encoding="utf-8"))
 
-    wanted = {
-        "morning": ["drops"] + (["waivers"] if weekday == "Tue" else []),
-        "lineup": ["lineup"], "sunday": ["lineup"], "manual": args.reports,
-    }[args.job]
-    print(f"\nJob {args.job} ({weekday}): reports {wanted}")
+    fa_news = report.fetch_free_agent_news(r, cfg)
+    pages = website.build(r, site_dir, fa_news)
+    print(f"\nSite: wrote {', '.join(p.name for p in pages)} to {site_dir}")
 
-    for kind in wanted:
-        alerts = [d for d in r["drops"]["dropped"] if d["alert"]]
-        if kind == "drops" and args.job != "manual" and not alerts:
-            print("drops: nothing worth an alert")
-            continue
-        if kind == "lineup" and args.job == "sunday":
-            fp = lineup_fingerprint(r)
-            if FINGERPRINT.exists() and FINGERPRINT.read_text().strip() == fp:
-                print("lineup: unchanged since the last lineup email, not sending")
-                continue
-        run("report.py", "--type", kind, "--date", run_date)
-        html = (out_dir / f"{run_date}-report-{kind}.html").read_text(encoding="utf-8")
+    if args.job == "refresh":
+        alerts = new_drop_alerts(r)
+        if not alerts:
+            print("drops: no new valuable drops")
+            return 0
+        outcome = send(subject("drops", r, alerts), report.drops_html(r), [],
+                       out_dir / f"{run_date}-email-drops.eml", args.dry_run)
+        print(f"drops: {outcome}")
+        if outcome.startswith("sent"):
+            remember_alerts(r, alerts)
+        return 0
+
+    renderers = {"lineup": lambda: report.lineup_html(r), "waivers": lambda: report.waivers_html(r, fa_news),
+                 "drops": lambda: report.drops_html(r)}
+    for kind in args.reports:
         attach = [out_dir / f"{run_date}-analysis-waiver-candidates.csv"] if kind == "waivers" else []
-        title = subject(kind, r) if kind != "drops" or alerts else "Drop watch: no valuable drops"
-        outcome = send(title, html, attach, out_dir / f"{run_date}-email-{kind}.eml", args.dry_run)
+        outcome = send(subject(kind, r), renderers[kind](), attach, out_dir / f"{run_date}-email-{kind}.eml", args.dry_run)
         print(f"{kind}: {outcome}")
-        if kind == "lineup" and outcome.startswith("sent"):
-            STATE.mkdir(exist_ok=True)
-            FINGERPRINT.write_text(lineup_fingerprint(r))
     return 0
 
 

@@ -118,6 +118,15 @@ pipeline run on GitHub Actions ~2-3 min.
 - Report styling: Apple-like cards; green / yellow / red reserved for slot status; NFL team
   nicknames; ESPN slot order.
 
+### Web app (2026-10-27)
+Reports moved from email to a public GitHub Pages site,
+https://blakezurman.github.io/espn-fantasy-site/, built by `website.py` and pushed by the
+workflow to the public repo `BlakeZurman/espn-fantasy-site` (same pattern as the user's
+`inshore-briefing` project). Refreshes every 3 hours 9 AM-9 PM ET plus Sunday pre-kickoff
+refreshes; about 500 Actions minutes a month, leaving room for the fishing project (~400).
+Emails are now only new valuable drops (each sent once) and on-demand reports. Team names are
+shown (user's choice); pages are noindex.
+
 ## Status (2026-10-27): done for now
 Everything above is built, tested (46 tests) and running on schedule.
 

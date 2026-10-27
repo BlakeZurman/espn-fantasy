@@ -21,32 +21,32 @@ League ID, team ID and season live in `config.toml`.
 .venv\Scripts\python analyze.py              # analysis.json + waiver candidates
 .venv\Scripts\python report.py --type lineup # or waivers / drops -> output/<date>-report-*.html
 .venv\Scripts\python extract.py --only rosters   # daily snapshot for the drop monitor
-.venv\Scripts\python pipeline.py --job manual --reports lineup --dry-run   # all of the above, saves .eml
+.venv\Scripts\python pipeline.py --job refresh --dry-run   # all of the above + site in output/site/
 .venv\Scripts\python -m pytest
 ```
 
-## Scheduled emails (GitHub Actions)
+## Web app (GitHub Pages) and alerts
 
-`.github/workflows/reports.yml` runs `pipeline.py` on a schedule (Eastern time):
+Live site: **https://blakezurman.github.io/espn-fantasy-site/** (Lineup, Waivers, Drops tabs).
+The pages are public to anyone with the link and ask search engines not to index them.
 
-| When | Email |
+`.github/workflows/reports.yml` runs `pipeline.py` and pushes `output/site/` to the public repo
+`BlakeZurman/espn-fantasy-site`, which GitHub Pages serves (Eastern time):
+
+| When | What happens |
 |---|---|
-| Daily 9 AM | Drop alert, only if a valuable player was dropped |
-| Tuesday 9 AM | Waivers |
-| Thursday 11 AM, Saturday 9 PM | Lineup |
-| Sunday 11:45 AM | Lineup, only if the advice changed since Saturday |
+| Every 3 hours, 9 AM-9 PM | Site refreshes; a valuable drop is emailed once |
+| Sunday 11:15, 11:45 AM, 12:15, 12:45 PM | Extra refreshes for inactives before 1 PM games |
+| Actions > Fantasy reports > Run workflow | Refresh now; optionally also email a report |
 
-One-time setup:
-1. Turn on 2-Step Verification for the sending Gmail account, then create an app password
-   (Google Account > Security > 2-Step Verification > App passwords).
-2. In the GitHub repo: Settings > Secrets and variables > Actions > New repository secret.
-   Add `GMAIL_USER` (sending address), `GMAIL_APP_PASSWORD` (the app password) and
-   `REPORT_TO` (where reports go).
-3. Actions tab > Fantasy reports > Run workflow to send a report now (also works from the
-   GitHub mobile app).
+Secrets in this repo (Settings > Secrets and variables > Actions):
+- `SITE_TOKEN`: fine-grained personal access token, repository access **only**
+  `BlakeZurman/espn-fantasy-site`, permission Contents: Read and write.
+- `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `REPORT_TO`: for drop alerts and on-demand emails
+  (Gmail app password: Google Account > Security > 2-Step Verification > App passwords).
 
-Without the secrets the runs still work; reports are saved as run artifacts instead of emailed.
+Without `SITE_TOKEN` the runs still work; pages are saved as run artifacts instead of published.
 
-**End of season:** the first run after the final fantasy week sends one "season complete" email
-and disables the workflow. Next season: change `season` in `config.toml`, push, then Actions >
+**End of season:** the first run after the final fantasy week sends one "season complete" email,
+switches the site to a "season complete" page, and disables the workflow. Next season: change `season` in `config.toml`, push, then Actions >
 Fantasy reports > Enable workflow (and delete the old `state-...` cache under Actions > Caches).

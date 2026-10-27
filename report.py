@@ -89,12 +89,16 @@ def table(headers, rows, align=None) -> str:
     return f'<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 12px">{th and "<tr>" + th + "</tr>"}{body}</table>'
 
 
-def page(title, subtitle, body) -> str:
+def page(title, subtitle, body, nav: str = "", web: bool = False) -> str:
+    """Full HTML document. `nav` goes above the title; `web` adds tags for the public site
+    (no search indexing)."""
+    web_head = '<meta name="robots" content="noindex,nofollow">' if web else ""
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light"><title>{e(title)}</title></head>
+<meta name="color-scheme" content="light">{web_head}<title>{e(title)}</title></head>
 <body style="margin:0;padding:0;background:{BG};font-family:{FONT};color:{INK};-webkit-font-smoothing:antialiased">
 <div style="max-width:640px;margin:0 auto;padding:20px 12px">
+{nav}
 <div style="padding:4px 8px 16px">
 <h1 style="margin:0;font-size:28px;font-weight:700;letter-spacing:-0.6px;color:{INK}">{e(title)}</h1>
 {p(e(subtitle), MUTED, 14, margin="4px 0 0")}
@@ -246,7 +250,7 @@ def todo_row(kind, html) -> str:
             f'<td style="padding:0 0 10px;font-size:15px;line-height:1.45;color:{INK}">{html}</td></tr>')
 
 
-def lineup_html(r) -> str:
+def lineup_html(r, **page_opts) -> str:
     lu, teams = r["lineup"], r["teams"]
     opp = teams.get(str(lu["opponent_id"]), f"team {lu['opponent_id']}")
     win = lu["win_probability"]
@@ -303,7 +307,7 @@ def lineup_html(r) -> str:
     body += table(["Slot", "Player", "Proj", "Matchup"], rows, ["left", "left", "right", "left"])
     body += p(f"{dot('good')} Good &nbsp;&nbsp; {dot('watch')} Watch &nbsp;&nbsp; {dot('act')} Act now", FAINT, 12)
     return page(f"Week {r['week']} lineup", f"{r['league']['league_name']} · {teams.get(str(r['team_id']), '')}",
-                body + footer(r))
+                body + footer(r), **page_opts)
 
 
 # ---------- waivers report ----------
@@ -347,7 +351,7 @@ def rank_label(rank):
     return None if rank is None else "tough" if rank <= 8 else "easy" if rank >= 25 else "neutral"
 
 
-def waivers_html(r, extra) -> str:
+def waivers_html(r, extra, **page_opts) -> str:
     w = r["waivers"]
     body = ""
     if w["holes"]:
@@ -375,12 +379,12 @@ def waivers_html(r, extra) -> str:
     body += p("Value = expected points per game from recent usage (QB/RB/WR/TE) or ESPN's week projection "
               "(K, D/ST). &#9733; = hidden value.", MUTED, 12)
     return page(f"Week {r['week']} waivers", f"{r['league']['league_name']} · {r['teams'].get(str(r['team_id']), '')}",
-                body + footer(r))
+                body + footer(r), **page_opts)
 
 
 # ---------- drops report ----------
 
-def drops_html(r) -> str:
+def drops_html(r, **page_opts) -> str:
     dr, teams = r["drops"], r["teams"]
     if dr["compared_to"] is None:
         body = p("No earlier roster snapshot to compare yet.", MUTED, margin="12px 0 0")
@@ -403,7 +407,7 @@ def drops_html(r) -> str:
             body += table(["Player", "Pos", "Dropped by"],
                           [[e(d["player_name"]), e(d["position"]), e(teams.get(str(d["from_team_id"]), ""))]
                            for d in others])
-    return page("League drop watch", r["league"]["league_name"], body)
+    return page("League drop watch", r["league"]["league_name"], body + footer(r), **page_opts)
 
 
 # ---------- news for free agents ----------

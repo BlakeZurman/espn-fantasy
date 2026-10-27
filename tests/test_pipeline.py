@@ -1,7 +1,5 @@
-import copy
-
 from notify import build
-from pipeline import lineup_fingerprint, subject
+from pipeline import subject
 
 BASE = {
     "week": 8,
@@ -17,14 +15,19 @@ BASE = {
 }
 
 
-def test_fingerprint_ignores_noise_but_catches_new_news():
-    same = copy.deepcopy(BASE)
-    same["lineup"]["win_probability"] = 0.55          # projections moved, advice didn't
-    assert lineup_fingerprint(same) == lineup_fingerprint(BASE)
-
-    news = copy.deepcopy(BASE)
-    news["lineup"]["decisions"][0]["starter"]["injury_news"] = "Love (ankle) won't play Sunday."
-    assert lineup_fingerprint(news) != lineup_fingerprint(BASE)
+def test_drop_alerts_are_emailed_once(tmp_path, monkeypatch):
+    import pipeline
+    monkeypatch.setattr(pipeline, "STATE", tmp_path)
+    monkeypatch.setattr(pipeline, "ALERTED", tmp_path / "alerted-drops.txt")
+    r = {"drops": {"compared_to": "2026-10-27", "dropped": [
+        {"player_id": 1, "player_name": "Kendrick Bourne", "alert": True},
+        {"player_id": 2, "player_name": "Nobody", "alert": False}]}}
+    first = pipeline.new_drop_alerts(r)
+    assert [d["player_id"] for d in first] == [1]
+    pipeline.remember_alerts(r, first)
+    assert pipeline.new_drop_alerts(r) == []                       # later refresh, same day
+    next_day = {"drops": {**r["drops"], "compared_to": "2026-10-28"}}
+    assert [d["player_id"] for d in pipeline.new_drop_alerts(next_day)] == [1]
 
 
 def test_season_over_detection_and_email():
