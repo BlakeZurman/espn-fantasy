@@ -32,10 +32,23 @@ def test_starting_lineup_follows_espn_order(result):
     import re
     html = lineup_html(result)
     table = html.split("Starting lineup", 1)[1].split("Data pulled", 1)[0]
-    slots = [s for s in re.findall(r'<td style="text-align:left[^"]*">([^<]+)</td>', table)
-             if s in ("QB", "RB", "WR", "TE", "FLEX", "D/ST", "K")]
+    rows = re.findall(r"<tr>(.*?)</tr>", table)[1:]  # skip the header row
+    first_cells = [re.sub(r"<[^>]+>|&nbsp;", "", re.search(r"<td[^>]*>(.*?)</td>", row).group(1)).strip()
+                   for row in rows]
+    slots = [s for s in first_cells if s in ("QB", "RB", "WR", "TE", "FLEX", "D/ST", "K")]
     expected = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "D/ST", "K"]
     assert slots == [s for s in expected if s in slots]
+
+
+def test_slot_status_colors():
+    from report import slot_status
+    base = {"slot": "RB", "flags": [], "needs_attention": False, "alternative": None,
+            "starter": {"name": "A", "availability": "active", "on_bye": False}}
+    assert slot_status(base, set())[0] == "good"
+    assert slot_status({**base, "starter": {**base["starter"], "availability": "uncertain"}}, set())[0] == "watch"
+    assert slot_status({**base, "needs_attention": True}, set())[0] == "watch"
+    assert slot_status({**base, "starter": {**base["starter"], "on_bye": True}}, set())[0] == "act"
+    assert slot_status(base, {"A"}) == ("act", "Move into your lineup")
 
 
 def test_nfl_teams_show_nicknames():
