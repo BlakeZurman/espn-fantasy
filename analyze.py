@@ -47,7 +47,7 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
         drop_result = {"compared_to": None, "changes": [], "dropped": []}
 
     cands.write_csv(out_dir / f"{run_date}-analysis-waiver-candidates.csv", include_bom=True)
-    waiver_cols = ["player_id", "player_name", "position", "nfl_team", "percent_owned", "injury_status",
+    waiver_cols = ["player_id", "player_name", "position", "nfl_team", "bye_week", "percent_owned", "injury_status",
                    "value", "gain_over_my_weakest", "my_weakest", "projected_points_week", "opponent",
                    "opponent_pos_rank", "xfp_recent", "fp_recent", "snap_pct_recent", "snap_pct_trend",
                    "target_share_recent", "target_share_trend", "usage_beats_production", "rising_role",
@@ -55,6 +55,8 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     return {
         "run_date": run_date, "generated_at": now.isoformat(timespec="minutes"),
         "league": info, "week": current_week, "team_id": team_id,
+        "teams": {str(r["team_id"]): r["team_name"]
+                  for r in data["rosters"].unique("team_id").iter_rows(named=True)},
         "evidence": {
             "projection_accuracy": acc.to_dicts(),
             "opponent_rank_direction": accuracy.opponent_rank_direction(data["nfl-stats"], rated).to_dicts(),

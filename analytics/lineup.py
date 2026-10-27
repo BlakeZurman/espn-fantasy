@@ -216,7 +216,9 @@ def _extras(data: dict) -> dict[int, dict]:
             out.setdefault(r["player_id"], {})["anytime_td_prob"] = r["implied_prob"]
     news = data.get("player-news")
     if news is not None and news.height:
-        latest = news.sort("published", descending=True).unique("player_id", keep="first")
+        # Player-specific Rotowire blurbs first; ESPN "Story" items are general articles.
+        latest = (news.sort(pl.col("source") == "Rotowire", "published", descending=True)
+                  .unique("player_id", keep="first"))
         for r in latest.iter_rows(named=True):
             out.setdefault(r["player_id"], {}).update(latest_news=r["headline"], news_published=r["published"])
     return out

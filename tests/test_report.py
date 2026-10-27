@@ -1,0 +1,48 @@
+"""Render every report type from the latest real analysis (no network; skipped without data)."""
+
+from datetime import datetime
+
+import pytest
+
+from analytics.data import run_dates
+from analyze import analyze
+from extract import ROOT, load_config
+from report import drops_html, lineup_html, waivers_html
+
+CFG = load_config()
+OUT = ROOT / CFG["extract"]["output_dir"]
+DATES = run_dates(OUT, "upcoming-lineups") if OUT.exists() else []
+
+
+@pytest.fixture(scope="module")
+def result():
+    if not DATES:
+        pytest.skip("no extract in output/")
+    return analyze(OUT, DATES[-1], CFG, datetime(2026, 1, 1))
+
+
+def test_lineup_report_has_actions_and_lineup(result):
+    html = lineup_html(result)
+    assert "<script" not in html and "Do this" in html and "Starting lineup" in html
+    for d in result["lineup"]["decisions"]:
+        assert d["starter"]["name"].replace("'", "&#x27;") in html
+
+
+def test_waivers_report_lists_hidden_value(result):
+    html = waivers_html(result, {})
+    assert "Hidden value" in html
+    for c in result["waivers"]["hidden"]:
+        assert c["player_name"].replace("'", "&#x27;") in html
+
+
+def test_drops_report_handles_missing_snapshot(result):
+    result = {**result, "drops": {"compared_to": None, "changes": [], "dropped": []}}
+    assert "No earlier roster snapshot" in drops_html(result)
+
+
+def test_drops_report_shows_alerts(result):
+    dropped = [{"player_name": "Test Player", "position": "WR", "nfl_team": "AAA", "from_team_id": result["team_id"],
+                "in_free_agent_pool": True, "xfp_recent": 11.0, "snap_pct_recent": 0.8, "owned_before": 45.0,
+                "alert": True}]
+    html = drops_html({**result, "drops": {"compared_to": "2026-01-01", "changes": dropped, "dropped": dropped}})
+    assert "Test Player" in html and "1 worth a look" in html

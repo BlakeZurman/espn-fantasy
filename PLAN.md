@@ -93,7 +93,7 @@ Original scope:
 - Hidden-value waiver scoring.
 - Drop detection and value check.
 
-### Phase 3: Report
+### Phase 3: Report (done 2026-10-27)
 - `report.py --type lineup|waivers|drops` renders one self-contained HTML email (phone-readable),
   with detail CSVs attached.
 

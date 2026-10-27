@@ -76,6 +76,9 @@ same news item twice; it is flagged as a duplicate key and kept.
 | `analysis.json` | Everything the report needs: evidence (projection accuracy, opponent-rank check, usage backtest), lineup review with research cards, roster holes and waiver shortlists, drop monitor |
 | `analysis-waiver-candidates.csv` | Every free agent (key `player_id`) with usage, `value`, `gain_over_my_weakest` and hidden-value flags |
 
+`report.py --type lineup|waivers|drops` renders `analysis.json` to `report-<type>.html`
+(email-safe HTML: inline styles, no scripts).
+
 `value` = recent expected fantasy points (xFP) for QB/RB/WR/TE, ESPN's week projection for K
 and D/ST. Hidden value = low owned and (usage beating production, rising role, or a teammate
 out). Drop monitor compares the run's `rosters` with the most recent earlier snapshot.
