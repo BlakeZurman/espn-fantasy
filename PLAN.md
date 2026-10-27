@@ -108,18 +108,29 @@ backup. See `analytics/availability.py`.
 Pull cost (measured): full ESPN extract 88 requests / 25 MB / ~47 s; nflverse ~7 s; a full
 pipeline run on GitHub Actions ~2-3 min.
 
-### Phase 4: Delivery and schedule (built 2026-10-27; needs the Gmail secrets to send)
-- Email via Gmail SMTP with an app password in `config.local.toml` / a secret.
-- Runtime: GitHub Actions cron (runs with the PC off) or Windows Task Scheduler.
-- Cadence: Tuesday 8 AM (waivers), Thursday noon and Sunday 10 AM ET (lineup), daily light
-  check for drops.
+### Phase 4: Delivery and schedule (live 2026-10-27)
+- GitHub Actions (`.github/workflows/reports.yml`) runs `pipeline.py`; email via Gmail SMTP
+  with an app password in repository secrets. First real email received 2026-10-27.
+- Schedule (ET): daily 9 AM drop alerts (only if any), Tue 9 AM waivers, Thu 11 AM and Sat 9 PM
+  lineup, Sun 11:45 AM lineup only if the advice changed. Run workflow button for on-demand.
+- Turns itself off after the final fantasy week (one "season complete" email, then the
+  workflow disables itself). Restart steps are in README.md.
+- Report styling: Apple-like cards; green / yellow / red reserved for slot status; NFL team
+  nicknames; ESPN slot order.
 
-### Later (optional)
-- Plain-English write-up of each research card by Claude (needs an Anthropic API key; small cost
-  per report).
+## Status (2026-10-27): done for now
+Everything above is built, tested (46 tests) and running on schedule.
+
+## Ideas for later
+- **Claude injury-news reader**: for uncertain players only, read the full Rotowire story (not
+  just the headline) and return a one-line status. Worth it only if the headline rules prove
+  misleading. Needs an Anthropic API key (separate from a Claude subscription) with a spend cap.
+- Tune `[analytics]` thresholds in `config.toml` if close-call flags feel too many or too few.
 - Streamlit app on top of `analytics/` for lineup what-ifs.
+- Not yet verified on GitHub: the self-disable step (first exercised after week 17).
 
 ## Decisions
 - Drop monitor: **snapshot diff, no cookies** (decided 2026-10-27).
 - Schedule runtime: **GitHub Actions** (decided 2026-10-27).
-- Open: Gmail app password and recipient, added as repository secrets by the user.
+- Email: sent from the user's personal Gmail with an app password (decided 2026-10-27).
+- No Claude/LLM at run time; the pipeline is plain Python (decided 2026-10-27).
