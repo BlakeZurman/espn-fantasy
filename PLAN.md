@@ -97,7 +97,18 @@ Original scope:
 - `report.py --type lineup|waivers|drops` renders one self-contained HTML email (phone-readable),
   with detail CSVs attached.
 
-### Phase 4: Delivery and schedule
+### Injury availability (added 2026-10-27)
+ESPN's injury tag early in the week is the designation from the last game (Jeremiyah Love
+showed OUT on Tuesday while ESPN projected him 11.98 and his coach said he'd practice
+Wednesday). Availability now combines the tag, ESPN's projection (zeroed when ESPN expects a
+player to sit) and Rotowire injury headlines since the player's last game: out / uncertain /
+active. Uncertain starters get the latest news, the date final designations are due, and a
+backup. See `analytics/availability.py`.
+
+Pull cost (measured): full ESPN extract 88 requests / 25 MB / ~47 s; nflverse ~7 s; a full
+pipeline run on GitHub Actions ~2-3 min.
+
+### Phase 4: Delivery and schedule (built 2026-10-27; needs the Gmail secrets to send)
 - Email via Gmail SMTP with an app password in `config.local.toml` / a secret.
 - Runtime: GitHub Actions cron (runs with the PC off) or Windows Task Scheduler.
 - Cadence: Tuesday 8 AM (waivers), Thursday noon and Sunday 10 AM ET (lineup), daily light
@@ -110,4 +121,5 @@ Original scope:
 
 ## Decisions
 - Drop monitor: **snapshot diff, no cookies** (decided 2026-10-27).
-- Open: recipient email address and schedule runtime (Phase 4).
+- Schedule runtime: **GitHub Actions** (decided 2026-10-27).
+- Open: Gmail app password and recipient, added as repository secrets by the user.

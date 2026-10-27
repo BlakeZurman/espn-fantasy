@@ -1,6 +1,14 @@
-# Copy to config.local.toml (git-ignored) only if the league ever needs auth.
-# Values come from your browser cookies on fantasy.espn.com.
+# Copy to config.local.toml (git-ignored) for settings that must stay off GitHub.
+# Neither section is needed today: the league is public, and GitHub Actions sends email
+# using repository secrets.
+
+[email]
+# Only for sending from this PC.
+user = "you@gmail.com"
+app_password = ""   # Google account > Security > 2-Step Verification > App passwords
+to = "you@gmail.com"
 
 [auth]
+# Only if the league ever becomes private. Values come from your fantasy.espn.com cookies.
 espn_s2 = ""
 swid = "{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}"

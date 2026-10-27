@@ -182,3 +182,4 @@ cython_debug/
 # Project: local ESPN cookies and generated extracts
 config.local.toml
 output/
+state/

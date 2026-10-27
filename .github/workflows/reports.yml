@@ -1,0 +1,77 @@
+name: Fantasy reports
+
+# Cron times are UTC, set for Eastern Standard Time (Nov 1 onward). Until then (EDT) each
+# run lands one hour later in Eastern time. GitHub may start scheduled runs 5-30 min late.
+on:
+  schedule:
+    - cron: "0 14 * * *"    # daily 9:00 AM ET: drop alert if any; Tuesdays also waivers
+    - cron: "0 16 * * 4"    # Thu 11:00 AM ET: lineup (before Thursday night's game)
+    - cron: "0 2 * * 0"     # Sat 9:00 PM ET: lineup (after Friday's final injury report)
+    - cron: "45 16 * * 0"   # Sun 11:45 AM ET: lineup, only if it changed (after inactives)
+  workflow_dispatch:
+    inputs:
+      reports:
+        description: Reports to send now
+        type: choice
+        options: [lineup, waivers, drops, "lineup waivers drops"]
+        default: lineup
+
+concurrency:
+  group: fantasy-reports
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: America/New_York
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # Roster snapshots (drop monitor) and the last lineup fingerprint carry over between runs.
+      - uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+
+      - name: Pick job
+        id: job
+        run: |
+          case "${{ github.event.schedule }}" in
+            "0 14 * * *")  echo "args=--job morning" >> "$GITHUB_OUTPUT" ;;
+            "0 16 * * 4"|"0 2 * * 0") echo "args=--job lineup" >> "$GITHUB_OUTPUT" ;;
+            "45 16 * * 0") echo "args=--job sunday" >> "$GITHUB_OUTPUT" ;;
+            *) echo "args=--job manual --reports ${{ inputs.reports }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Run pipeline
+        run: python pipeline.py ${{ steps.job.outputs.args }}
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          REPORT_TO: ${{ secrets.REPORT_TO }}
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: state
+          key: state-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports-${{ github.run_id }}
+          path: |
+            output/*-report-*.html
+            output/*-analysis.json
+          retention-days: 14
+          if-no-files-found: ignore

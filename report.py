@@ -11,7 +11,11 @@ the shortlisted free agents unless --no-news is given (one ESPN call per player)
 import argparse
 import json
 import sys
+from datetime import datetime
 from html import escape
+from zoneinfo import ZoneInfo
+
+EASTERN = ZoneInfo("America/New_York")
 
 from extract import ROOT, load_config
 
@@ -80,6 +84,26 @@ def page(title, subtitle, body) -> str:
 HEALTHY = (None, "ACTIVE", "NORMAL")  # ESPN uses NORMAL for D/ST
 
 
+def eastern(ts: str | None) -> str:
+    """'2026-10-26T21:39:14Z' -> 'Mon 5:39 PM ET'."""
+    if not ts:
+        return ""
+    t = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(EASTERN)
+    return t.strftime("%a %I:%M %p ET").replace(" 0", " ")
+
+
+def status_tag(c) -> str:
+    """Availability as a short colored tag; falls back to the ESPN injury tag."""
+    a = c.get("availability")
+    if a == "out":
+        return f' <span style="color:{BAD}">(out)</span>'
+    if a == "uncertain":
+        return f' <span style="color:{WARN}">(uncertain)</span>'
+    if a is None and c.get("injury_status") not in HEALTHY:
+        return f' <span style="color:{BAD}">({e(c["injury_status"].lower())})</span>'
+    return ""
+
+
 def proj_text(value) -> str:
     return "0.0 (no role projected)" if value == 0 else num(value)
 
@@ -112,9 +136,13 @@ def player_column(c, highlight) -> str:
     if not c:
         return ""
     name = f"<b>{e(c['name'])}</b>" + (f' <span style="color:{ACCENT}">&#10003; lean</span>' if highlight else "")
-    injury = c.get("injury_status")
-    inj = f'<br><span style="color:{BAD}">{e(injury.title().replace("_", " "))}</span>' \
-        if injury not in HEALTHY else ""
+    inj = ""
+    if c.get("availability") in ("out", "uncertain"):
+        color = BAD if c["availability"] == "out" else WARN
+        inj = f'<br><span style="color:{color}">{e(c["availability"].title())}: {e(c.get("availability_reason"))}</span>'
+    if c.get("injury_news"):
+        inj += (f'<div style="margin-top:4px;font-size:12px;color:{INK}"><b>{e(eastern(c.get("injury_news_published")))}:</b> '
+                f'{e(c["injury_news"])}</div>')
     lines = [
         ("Projection", f"{num(c.get('projected'))} <span style='color:{MUTED}'>(&plusmn;{num(c.get('espn_typical_miss'))})</span>"),
         ("Matchup", matchup_text(c)),
@@ -127,7 +155,7 @@ def player_column(c, highlight) -> str:
     rows = "".join(f'<tr><td style="padding:2px 6px 2px 0;color:{MUTED};font-size:12px">{k}</td>'
                    f'<td style="padding:2px 0;font-size:13px;text-align:right">{v}</td></tr>' for k, v in lines)
     news = (f'<div style="margin-top:6px;font-size:12px;color:{MUTED}">{e(c["latest_news"])}</div>'
-            if c.get("latest_news") else "")
+            if c.get("latest_news") and c.get("latest_news") != c.get("injury_news") else "")
     return (f'<div style="font-size:15px;margin-bottom:4px">{name}{inj}</div>'
             f'<div style="font-size:12px;color:{MUTED};margin-bottom:4px">{e(c.get("position"))} &middot; {e(c.get("nfl_team"))}</div>'
             f'<table role="presentation" style="width:100%;border-collapse:collapse">{rows}</table>{news}')
@@ -159,6 +187,12 @@ def lineup_html(r) -> str:
         todo.append(f"Bench <b>{e(b['name'])}</b>{why}")
     for s in ch["start"]:
         todo.append(f"Start <b>{e(s['name'])}</b> at {e(s['slot'])} ({num(s['projected'])} projected)")
+    for d in lu["decisions"]:
+        s = d["starter"]
+        if s.get("availability") == "uncertain":
+            backup = f" Backup: {e(d['alternative']['name'])}." if d["alternative"] else ""
+            news = f" Latest ({e(eastern(s.get('injury_news_published')))}): {e(s['injury_news'])}" if s.get("injury_news") else ""
+            todo.append(f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{news}{backup}")
     week_holes = [h for h in r["waivers"]["holes"] if h["week"] == r["week"]]
     for h in week_holes:
         opts = ", ".join(f"{e(o['player_name'])} ({e(o['nfl_team'])})" for o in h["options"]) or "none found"
@@ -179,8 +213,7 @@ def lineup_html(r) -> str:
                   MUTED, 13)
         body += "".join(p("&bull; " + e(n), margin="0 0 4px", size=14) for n in notes)
 
-    rows = [[e(d["slot"]), e(d["starter"]["name"]) + (f' <span style="color:{BAD}">({e(d["starter"]["injury_status"].lower())})</span>'
-                                                      if d["starter"].get("injury_status") not in HEALTHY else ""),
+    rows = [[e(d["slot"]), e(d["starter"]["name"]) + status_tag(d["starter"]),
              num(d["starter"]["projected"]), matchup_text(d["starter"])]
             for d in sorted(lu["decisions"], key=lambda d: d["slot"])]
     body += h2("Starting lineup")

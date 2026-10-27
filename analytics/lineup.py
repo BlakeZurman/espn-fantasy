@@ -14,7 +14,8 @@ from datetime import datetime
 
 import polars as pl
 
-from analytics.data import INJURY_RISK, UNAVAILABLE
+from analytics.availability import final_report_due
+from analytics.data import UNAVAILABLE
 
 BENCH = {"BE", "IR"}
 DEFAULT_SD = 7.0  # fallback weekly SD when a player has too little history
@@ -46,7 +47,13 @@ def starting_slots(roster_slots: pl.DataFrame) -> list[str]:
 
 
 def available(p: dict) -> bool:
-    return not p["on_bye"] and p["injury_status"] not in UNAVAILABLE and p["lineup_slot"] != "IR"
+    """Startable this week. Uses analytics.availability when attached (tag + projection + news),
+    otherwise the ESPN tag alone."""
+    if p["on_bye"] or p["lineup_slot"] == "IR":
+        return False
+    if "availability" in p:
+        return p["availability"] != "out"
+    return p["injury_status"] not in UNAVAILABLE
 
 
 def optimal_lineup(players: list[dict], slots: list[str]) -> dict[int, str]:
@@ -81,21 +88,24 @@ def volatility(player_weeks: pl.DataFrame, usage_weekly: pl.DataFrame, min_games
     return out
 
 
-def team_players(data: dict, team_id: int, now: datetime) -> list[dict]:
+def team_players(data: dict, team_id: int, now: datetime, avail: dict | None = None) -> list[dict]:
     lineup = data["upcoming-lineups"].filter(pl.col("team_id") == team_id)
     eligible = data["rosters"].select("player_id", "eligible_slots")
     rows = lineup.join(eligible, on="player_id", how="left").to_dicts()
     for p in rows:
         p["eligible_slots"] = (p["eligible_slots"] or "").split("|")
         game = datetime.fromisoformat(p["game_time_local"]) if p["game_time_local"] else None
+        p["game_time"] = game
         p["locked"] = p["actual_points_so_far"] is not None or (game is not None and game <= now)
+        if avail is not None:
+            p.update(avail.get(p["player_id"], {"availability": "active", "availability_reason": ""}))
     return rows
 
 
 def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame, vol: dict,
-           close_call: float, now: datetime) -> dict:
+           close_call: float, now: datetime, avail: dict | None = None) -> dict:
     """Lineup review for one team: suggested lineup changes and the decisions needing attention."""
-    players = team_players(data, team_id, now)
+    players = team_players(data, team_id, now, avail)
     by_id = {p["player_id"]: p for p in players}
     best = optimal_lineup(players, starting_slots(data["roster-slots"]))
     err_sd = dict(zip(accuracy["position"], accuracy["error_sd"]))
@@ -109,13 +119,14 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     opp_var = sum(sd(p) ** 2 for p in opp)
     base_win = win_probability(my_mean, my_var, opp_mean, opp_var)
 
-    # Unavailable starters count as 0: ESPN often still projects players who are ruled out.
+    # Unavailable starters count as 0.
     points = lambda p: (p["projected_points"] or 0) if available(p) else 0
     changes = {
         "start": [{"name": by_id[pid]["player_name"], "slot": slot, "projected": by_id[pid]["projected_points"]}
                   for pid, slot in best.items() if not by_id[pid]["is_starter"]],
         "bench": [{"name": p["player_name"], "slot": p["lineup_slot"], "projected": p["projected_points"],
-                   "reason": None if available(p) else "bye" if p["on_bye"] else p["injury_status"].lower()}
+                   "reason": None if available(p) else "bye" if p["on_bye"]
+                   else p.get("availability_reason") or p["injury_status"].lower()}
                   for p in players if p["is_starter"] and p["player_id"] not in best],
         "gain": round(sum(points(by_id[pid]) for pid in best) - sum(points(p) for p in players if p["is_starter"]), 2),
     }
@@ -136,12 +147,15 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     decisions = []
     for pid, slot in best.items():
         starter, alt = by_id[pid], pairs.get(pid)
+        if alt is None and starter.get("availability") == "uncertain":
+            # Backup plan for a questionable starter, even if he isn't the weakest starter.
+            alt = next((p for p in bench if slot in p["eligible_slots"]), None)
         swap_win = None
         if alt:
             swap_win = win_probability(
                 my_mean - (starter["projected_points"] or 0) + (alt["projected_points"] or 0),
                 my_var - sd(starter) ** 2 + sd(alt) ** 2, opp_mean, opp_var)
-        d = _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win)
+        d = _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win, now)
         for card in (d["starter"], d["alternative"]):
             if card:
                 p = by_id[card["player_id"]]
@@ -156,19 +170,23 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     }
 
 
-def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win) -> dict:
+def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win, now) -> dict:
     sp = starter["projected_points"] or 0.0
     ap = (alt["projected_points"] or 0.0) if alt else 0.0
     flip = flip_probability(sp - ap, err_sd.get(starter["position"], DEFAULT_SD),
                             err_sd.get(alt["position"], DEFAULT_SD)) if alt else 0.0
+    uncertain = starter.get("availability") == "uncertain"
 
     flags = []
     if starter["on_bye"]:
         flags.append("no available player for this slot: starter is on bye")
-    elif starter["injury_status"] in UNAVAILABLE:
-        flags.append(f"no available player for this slot: starter is {starter['injury_status'].lower()}")
-    elif starter["injury_status"] in INJURY_RISK:
-        flags.append(f"starter is {starter['injury_status'].lower()}: check inactives before kickoff")
+    elif not available(starter):
+        flags.append(f"no available player for this slot: {starter.get('availability_reason') or 'starter is out'}")
+    elif uncertain:
+        due = final_report_due(starter.get("game_time"))
+        when = (f"final injury designations are due around {due:%a %b %d}" if due and now < due
+                else "check inactives about 90 minutes before kickoff")
+        flags.append(f"status uncertain ({starter['availability_reason']}); {when}")
     if starter["projection_missing"]:
         flags.append("starter has no ESPN projection")
     # A close call needs attention only if it moves the matchup: the lean flips, or the
@@ -193,8 +211,7 @@ def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win) -> dic
                            f"{swap_win:.0%} with {alt['player_name']}")
         else:
             reasons.append(f"{sp - ap:.1f}-point projection edge; {alt['player_name']} wins only {flip:.0%} of the time")
-        if lean == starter["player_name"] and alt["injury_status"] not in INJURY_RISK and \
-                starter["injury_status"] in INJURY_RISK and flip >= close_call:
+        if lean == starter["player_name"] and uncertain and alt.get("availability") != "uncertain":
             reasons.append(f"if {starter['player_name']} is ruled out, start {alt['player_name']}")
 
     return {
@@ -232,6 +249,9 @@ def _card(p, err_sd, vol, usage: pl.DataFrame) -> dict:
     return {
         "name": p["player_name"], "position": p["position"], "nfl_team": p["nfl_team"],
         "injury_status": p["injury_status"], "on_bye": p["on_bye"], "locked": p["locked"],
+        "availability": p.get("availability"), "availability_reason": p.get("availability_reason"),
+        "news_signal": p.get("news_signal"), "injury_news": p.get("news_headline"),
+        "injury_news_published": p.get("news_published"),
         "projected": p["projected_points"], "espn_typical_miss": err_sd.get(p["position"]),
         "weekly_sd": round(vol[p["player_id"]], 1) if p["player_id"] in vol else None,
         "opponent": p["opponent"], "opponent_rank": rank,

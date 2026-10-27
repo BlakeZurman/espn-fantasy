@@ -13,7 +13,7 @@ from pathlib import Path
 
 import polars as pl
 
-from analytics import accuracy, drops, lineup, waivers
+from analytics import accuracy, availability, drops, lineup, waivers
 from analytics.data import load_run, load_snapshot, run_dates
 from analytics.usage import usage_summary, usage_weekly
 from extract import ROOT, load_config
@@ -31,10 +31,11 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     rated = pl.concat([data["upcoming-lineups"].select("opponent", "position", "opponent_pos_rank"),
                        data["free-agents"].select("opponent", "position", "opponent_pos_rank")])
     vol = lineup.volatility(data["player-weeks"], weekly)
+    avail = availability.availability_table(data, now, a_cfg["news_window_days"])
 
-    review = lineup.review(data, team_id, acc, usage, vol, a_cfg["close_call_flip_prob"], now)
-    holes = waivers.roster_holes(data["rosters"], data["roster-slots"], team_id, current_week)
-    cands = waivers.candidates(data, usage, team_id, a_cfg["low_owned_pct"])
+    review = lineup.review(data, team_id, acc, usage, vol, a_cfg["close_call_flip_prob"], now, avail)
+    holes = waivers.roster_holes(data["rosters"], data["roster-slots"], team_id, current_week, avail=avail)
+    cands = waivers.candidates(data, usage, team_id, a_cfg["low_owned_pct"], avail)
     short = waivers.shortlist(cands, holes, a_cfg["waiver_top_n"])
 
     earlier = [d for d in run_dates(out_dir) if d < run_date]
@@ -51,7 +52,7 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
                    "value", "gain_over_my_weakest", "my_weakest", "projected_points_week", "opponent",
                    "opponent_pos_rank", "xfp_recent", "fp_recent", "snap_pct_recent", "snap_pct_trend",
                    "target_share_recent", "target_share_trend", "usage_beats_production", "rising_role",
-                   "role_opening", "out_teammates", "hidden_value"]
+                   "role_opening", "out_teammates", "hidden_value", "unavailable"]
     return {
         "run_date": run_date, "generated_at": now.isoformat(timespec="minutes"),
         "league": info, "week": current_week, "team_id": team_id,

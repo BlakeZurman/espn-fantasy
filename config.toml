@@ -16,6 +16,8 @@ free_agents_per_position = 100
 [analytics]
 # Weeks in the "recent" usage window
 recent_weeks = 3
+# Injury news older than this many days is ignored (covers the last game through now)
+news_window_days = 6
 # A lineup decision is a close call when the lower-projected player outscores the
 # higher one at least this often (from ESPN's error history; 0.30 is about a 5-point gap)
 close_call_flip_prob = 0.30

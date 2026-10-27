@@ -21,4 +21,4 @@ def test_analyze_latest_run():
     assert 0 <= lu["win_probability"] <= 1
     assert all(d["starter"]["name"] for d in lu["decisions"])
     for c in r["waivers"]["hidden"]:
-        assert c["hidden_value"] and not c["injury_status"] in ("OUT", "INJURY_RESERVE")
+        assert c["hidden_value"] and not c["unavailable"]
