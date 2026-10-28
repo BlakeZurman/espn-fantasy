@@ -320,6 +320,16 @@ TIER_STATUS = {"core": ("good", "Core"), "starter": ("good", "Starter"), "depth"
                "droppable": ("act", "Droppable")}
 
 
+def overall(player) -> str:
+    """Expert overall rest-of-season rank: every position on one list, so values compare across
+    positions ('#91'). '-' when the player isn't on the overall list, and for K and D/ST, which
+    never compete with other positions for a spot (their overall numbers look misleadingly low)."""
+    if player.get("position") in ("K", "D/ST"):
+        return "-"
+    ecr = player.get("ros_overall_ecr")
+    return f"#{round(ecr)}" if ecr is not None and ecr < 999 else "-"
+
+
 def upgrade_card(u, extra) -> str:
     """Add/drop pair: the add in green, the drop in red, then the evidence."""
     a, d = u["add"], u["drop"]
@@ -339,7 +349,8 @@ def upgrade_card(u, extra) -> str:
         f'<div style="margin-top:8px;font-size:17px;font-weight:700;color:{INK}">{e(pl_["player_name"])}</div>'
         f'<div style="font-size:12px;color:{MUTED}">{e(pl_["position"])} &middot; {e(team(pl_["nfl_team"]))}</div>'
         f'<div style="margin-top:8px;font-size:24px;font-weight:700;letter-spacing:-0.5px;color:{STATUS[kind][0]}">{e(label)}</div>'
-        f'<div style="font-size:11px;color:{FAINT}">rest-of-season rank</div></div></td>')
+        f'<div style="font-size:13px;font-weight:600;color:{INK}">{overall(pl_)} overall</div>'
+        f'<div style="font-size:11px;color:{FAINT}">rest-of-season ranks</div></div></td>')
     body = (f'<table role="presentation" style="width:100%;border-collapse:separate;border-spacing:0"><tr>'
             f'{side("good", "Add", a, u["add_label"])}{side("act", "Drop", d, u["drop_label"])}</tr></table>'
             + p(e(gap_text) + ".", INK, 14, 600, "10px 0 4px")
@@ -376,11 +387,15 @@ def waivers_html(r, extra, **page_opts) -> str:
         name = f'<div style="font-weight:600">{e(pl_["player_name"])}</div>'
         name += f'<div style="font-size:12px;color:{STATUS[kind][0]}">{e(label)}{" &middot; " + e(note) if note else ""}</div>'
         slot = "Bench" if pl_["lineup_slot"] == "BE" else slot_label(pl_["lineup_slot"])
-        rows.append([dot(kind), name, e(pl_["ros_label"]), e(slot)])
+        rows.append([dot(kind), name, e(pl_["ros_label"]), overall(pl_), e(slot)])
     order = {"core": 0, "starter": 1, "depth": 2, "droppable": 3}
     rows = [row for _, row in sorted(zip(v["audit"], rows), key=lambda t: (order[t[0]["tier"]], t[0]["ros_pos_rank"] or 999))]
     body += h2("Your roster")
-    body += table(["", "Player", "ROS rank", "Slot"], rows, ["left", "left", "right", "left"])
+    body += table(["", "Player", "Pos rank", "Overall", "Slot"], rows, ["left", "left", "right", "right", "left"])
+    body += p("<b>Pos rank</b> compares a player with his own position (WR44 = 44th-best receiver). "
+              "<b>Overall</b> puts every position on one list, so it's the number to compare across "
+              "positions: a lower overall number is worth more in this PPR league. Kickers and defenses only "
+              "compete with their own position, so they have no overall number.", MUTED, 12, margin="0 0 6px")
     body += p(f"{dot('good')} Core / starter &nbsp;&nbsp; {dot('watch')} Depth &nbsp;&nbsp; "
               f"{dot('act')} Droppable: a free agent at his position ranks clearly higher, or he's below "
               f"roster-worthy for a 10-team league", FAINT, 12)
@@ -404,7 +419,8 @@ def waivers_html(r, extra, **page_opts) -> str:
         body += table(["Week", "Slot", "Available", "Options"], rows)
 
     body += h2("Top free agents")
-    rows = [[e(pos), ", ".join(f"{e(c['player_name'])} ({e(c['ros_label'])})" for c in cands) or "-"]
+    rows = [[e(pos), ", ".join(f"{e(c['player_name'])} ({e(c['ros_label'])}"
+                               + (f", {overall(c)}" if overall(c) != "-" else "") + ")" for c in cands) or "-"]
             for pos, cands in v["top_free_agents"].items()]
     body += table(["Pos", "Best available by expert rank"], rows)
     return page(f"Week {r['week']} waivers", f"{r['league']['league_name']} · {r['teams'].get(str(r['team_id']), '')}",

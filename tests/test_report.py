@@ -57,6 +57,13 @@ def test_nfl_teams_show_nicknames():
     assert matchup_text({"opponent": "SF", "opponent_rank": 3, "matchup": "tough"}).startswith("vs 49ers")
 
 
+def test_overall_rank_label():
+    from report import overall
+    assert overall({"ros_overall_ecr": 90.67}) == "#91"
+    assert overall({"ros_overall_ecr": 999.0}) == "-" and overall({}) == "-"
+    assert overall({"position": "D/ST", "ros_overall_ecr": 164.0}) == "-"
+
+
 def test_waivers_report_shows_upgrades_and_roster(result):
     html = waivers_html(result, {})
     assert "Upgrades" in html and "Your roster" in html
