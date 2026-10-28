@@ -13,7 +13,7 @@ from pathlib import Path
 
 import polars as pl
 
-from analytics import accuracy, availability, drops, lineup, waivers
+from analytics import accuracy, availability, drops, lineup, value, waivers
 from analytics.data import load_run, load_snapshot, run_dates
 from analytics.usage import usage_summary, usage_weekly
 from extract import ROOT, load_config
@@ -37,6 +37,8 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     holes = waivers.roster_holes(data["rosters"], data["roster-slots"], team_id, current_week, avail=avail)
     cands = waivers.candidates(data, usage, team_id, a_cfg["low_owned_pct"], avail)
     short = waivers.shortlist(cands, holes, a_cfg["waiver_top_n"])
+    val = value.evaluate(data, avail, usage, team_id, a_cfg, lineup.starting_slots(data["roster-slots"]))
+    teams = {str(r["team_id"]): r["team_name"] for r in data["rosters"].unique("team_id").iter_rows(named=True)}
 
     earlier = [d for d in run_dates(out_dir) if d < run_date]
     if earlier:
@@ -47,6 +49,14 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     else:
         drop_result = {"compared_to": None, "changes": [], "dropped": []}
 
+    # A league drop only matters to me if the experts rank him above one of my bench players.
+    upgrade_ids = {u["add"]["player_id"] for u in val["upgrades"]}
+    dropped_by = {d["player_id"]: teams.get(str(d["from_team_id"])) for d in drop_result["dropped"]}
+    for d in drop_result["dropped"]:
+        d["alert"] = d["player_id"] in upgrade_ids
+    for u in val["upgrades"]:
+        u["dropped_by"] = dropped_by.get(u["add"]["player_id"])
+
     cands.write_csv(out_dir / f"{run_date}-analysis-waiver-candidates.csv", include_bom=True)
     waiver_cols = ["player_id", "player_name", "position", "nfl_team", "bye_week", "percent_owned", "injury_status",
                    "value", "gain_over_my_weakest", "my_weakest", "projected_points_week", "opponent",
@@ -56,8 +66,7 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     return {
         "run_date": run_date, "generated_at": now.isoformat(timespec="minutes"),
         "league": info, "week": current_week, "team_id": team_id,
-        "teams": {str(r["team_id"]): r["team_name"]
-                  for r in data["rosters"].unique("team_id").iter_rows(named=True)},
+        "teams": teams,
         "evidence": {
             "projection_accuracy": acc.to_dicts(),
             "opponent_rank_direction": accuracy.opponent_rank_direction(data["nfl-stats"], rated).to_dicts(),
@@ -70,6 +79,7 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
             "hidden": short["hidden"].select(waiver_cols).to_dicts(),
         },
         "drops": drop_result,
+        "value": val,
     }
 
 
@@ -93,11 +103,14 @@ def print_summary(r: dict) -> None:
     for h in r["waivers"]["holes"] or [{"week": "-", "position": "none", "options": []}]:
         opts = ", ".join(o["player_name"] for o in h["options"])
         print(f"  week {h['week']} {h['position']}: {opts}")
-    print("Hidden-value free agents:")
-    for c in r["waivers"]["hidden"][:6]:
-        why = [k for k in ("usage_beats_production", "rising_role", "role_opening") if c[k]]
-        print(f"  {c['player_name']} ({c['position']}, {c['nfl_team']}, {c['percent_owned']}% owned) "
-              f"xFP {c['xfp_recent']}: {', '.join(why)}")
+    v = r["value"]
+    print(f"Upgrades (expert ROS ranks from {v['ros_scraped']}):")
+    for u in v["upgrades"] or [None]:
+        print(f"  add {u['add']['player_name']} ({u['add_label']}), drop {u['drop']['player_name']} ({u['drop_label']})"
+              if u else "  none: no free agent beats your bench")
+    print("Droppable on your roster: " + (", ".join(f"{p['player_name']} ({p['ros_label']})" for p in v["audit"]
+                                                    if p["tier"] == "droppable") or "none"))
+    print("Watch list: " + (", ".join(w["player_name"] for w in v["watch"]) or "none"))
 
     dr = r["drops"]
     if dr["compared_to"] is None:

@@ -1,12 +1,12 @@
 """One scheduled run: refresh data, analyze, rebuild the web pages, and send any emails.
 
 Usage:
-    python pipeline.py --job refresh            # scheduled: rebuild the site; email only new valuable drops
+    python pipeline.py --job refresh            # scheduled: rebuild the site; email only new upgrades
     python pipeline.py --job manual --reports lineup waivers drops   # rebuild the site and email these
     add --dry-run to save .eml files instead of sending
 
 The site is written to output/site/; the GitHub workflow pushes that folder to the public
-site repo. State that must survive between runs (roster snapshots for the drop monitor, drop
+site repo. State that must survive between runs (roster snapshots for the drop monitor, upgrade
 alerts already sent) lives in state/, which GitHub Actions carries over with actions/cache.
 """
 
@@ -28,7 +28,7 @@ from notify import send
 
 STATE = ROOT / "state"
 SNAPSHOTS = STATE / "rosters"
-ALERTED = STATE / "alerted-drops.txt"    # drops already emailed, one "player_id:compared_to" per line
+ALERTED = STATE / "alerted-upgrades.txt"  # upgrades already emailed, one "add_id:drop_id" per line
 SEASON_OVER = STATE / "season-over.txt"  # the "season complete" email was sent
 KEEP_SNAPSHOT_DAYS = 21
 
@@ -83,22 +83,25 @@ def github_output(name: str, value: str) -> None:
             f.write(f"{name}={value}\n")
 
 
-def new_drop_alerts(r: dict) -> list[dict]:
-    """Valuable drops not emailed yet. The site refreshes several times a day against the same
-    earlier snapshot, so each drop is keyed by player and the snapshot it was found against."""
+def upgrade_key(u: dict) -> str:
+    return f"{u['add']['player_id']}:{u['drop']['player_id']}"
+
+
+def new_upgrade_alerts(r: dict) -> list[dict]:
+    """Upgrades not emailed yet. The site refreshes several times a day, so each add/drop pair
+    is emailed once; a different drop for the same free agent counts as new advice."""
     seen = set(ALERTED.read_text().split()) if ALERTED.exists() else set()
-    compared_to = r["drops"]["compared_to"]
-    return [d for d in r["drops"]["dropped"] if d["alert"] and f"{d['player_id']}:{compared_to}" not in seen]
+    return [u for u in r["value"]["upgrades"] if upgrade_key(u) not in seen]
 
 
-def remember_alerts(r: dict, alerts: list[dict]) -> None:
+def remember_alerts(alerts: list[dict]) -> None:
     STATE.mkdir(exist_ok=True)
     lines = (ALERTED.read_text().split() if ALERTED.exists() else [])
-    lines += [f"{d['player_id']}:{r['drops']['compared_to']}" for d in alerts]
+    lines += [upgrade_key(u) for u in alerts]
     ALERTED.write_text("\n".join(lines[-500:]) + "\n")
 
 
-def subject(kind: str, r: dict, alerts: list[dict] | None = None) -> str:
+def subject(kind: str, r: dict) -> str:
     lu, w = r["lineup"], r["waivers"]
     if kind == "lineup":
         todo = len(lu["changes"]["start"]) + sum(1 for d in lu["decisions"] if d["needs_attention"])
@@ -106,10 +109,16 @@ def subject(kind: str, r: dict, alerts: list[dict] | None = None) -> str:
     if kind == "waivers":
         holes = ", ".join(sorted({h["position"] for h in w["holes"] if h["week"] == r["week"]}))
         return f"Week {r['week']} waivers: {len(w['hidden'])} hidden-value adds" + (f", need {holes}" if holes else "")
-    alerts = [d for d in r["drops"]["dropped"] if d["alert"]] if alerts is None else alerts
+    alerts = [d for d in r["drops"]["dropped"] if d["alert"]]
     if not alerts:
-        return "Drop watch: no valuable drops"
+        return "Drop watch: no drops that beat your bench"
     return "Drop alert: " + ", ".join(d["player_name"] for d in alerts)
+
+
+def upgrade_subject(alerts: list[dict]) -> str:
+    u = alerts[0]
+    more = f" (+{len(alerts) - 1} more)" if len(alerts) > 1 else ""
+    return f"Waiver upgrade: add {u['add']['player_name']} ({u['add_label']}), drop {u['drop']['player_name']}{more}"
 
 
 def main() -> int:
@@ -154,15 +163,15 @@ def main() -> int:
     print(f"\nSite: wrote {', '.join(p.name for p in pages)} to {site_dir}")
 
     if args.job == "refresh":
-        alerts = new_drop_alerts(r)
+        alerts = new_upgrade_alerts(r)
         if not alerts:
-            print("drops: no new valuable drops")
+            print("upgrades: nothing new")
             return 0
-        outcome = send(subject("drops", r, alerts), report.drops_html(r), [],
-                       out_dir / f"{run_date}-email-drops.eml", args.dry_run)
-        print(f"drops: {outcome}")
+        outcome = send(upgrade_subject(alerts), report.waivers_html(r, fa_news), [],
+                       out_dir / f"{run_date}-email-upgrade.eml", args.dry_run)
+        print(f"upgrades: {outcome}")
         if outcome.startswith("sent"):
-            remember_alerts(r, alerts)
+            remember_alerts(alerts)
         return 0
 
     renderers = {"lineup": lambda: report.lineup_html(r), "waivers": lambda: report.waivers_html(r, fa_news),

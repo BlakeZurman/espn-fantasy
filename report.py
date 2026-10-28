@@ -274,6 +274,10 @@ def lineup_html(r, **page_opts) -> str:
     for h in [h for h in r["waivers"]["holes"] if h["week"] == r["week"]]:
         opts = ", ".join(f"{e(o['player_name'])} ({e(team(o['nfl_team']))})" for o in h["options"]) or "none found"
         todo.append(("act", f"Pick up a <b>{e(slot_label(h['position']))}</b>: {opts}"))
+    for u in r.get("value", {}).get("upgrades", []):
+        todo.append(("act", f"Waiver upgrade: add <b>{e(u['add']['player_name'])}</b> ({e(u['add_label'])}), "
+                            f"drop <b>{e(u['drop']['player_name'])}</b> ({e(u['drop_label'])}). "
+                            f'<a href="waivers.html" style="color:{ACCENT};text-decoration:none">Details</a>'))
     for d in lu["decisions"]:
         s = d["starter"]
         if s.get("availability") == "uncertain":
@@ -312,72 +316,97 @@ def lineup_html(r, **page_opts) -> str:
 
 # ---------- waivers report ----------
 
-def why_hidden(c) -> list[str]:
-    out = []
-    if c["usage_beats_production"]:
-        out.append(f"usage worth {num(c['xfp_recent'])} pts/game but scoring {num(c['fp_recent'])}")
-    if c["rising_role"]:
-        bits = []
-        if (c.get("snap_pct_trend") or 0) >= 0.10:
-            bits.append(f"snap share {signed_pct(c['snap_pct_trend'])}")
-        if (c.get("target_share_trend") or 0) >= 0.05:
-            bits.append(f"target share {signed_pct(c['target_share_trend'])}")
-        out.append("growing role: " + ", ".join(bits) if bits else "growing role")
-    if c["role_opening"]:
-        out.append(f"teammate out: {c['out_teammates']}")
-    return out
+TIER_STATUS = {"core": ("good", "Core"), "starter": ("good", "Starter"), "depth": ("watch", "Depth"),
+               "droppable": ("act", "Droppable")}
 
 
-def waiver_card(c, extra, week) -> str:
-    gain = c.get("gain_over_my_weakest")
-    gain_txt = (f"{gain:+.1f} pts/game vs your weakest {e(c['position'])} "
-                f"({e(c.get('my_weakest') or 'none')})") if gain is not None else ""
-    news = extra.get(c["player_id"], {})
-    td = f" &middot; anytime TD {pct(news['anytime_td_prob'])}" if news.get("anytime_td_prob") else ""
-    lines = [
-        p(f"<b>{e(c['player_name'])}</b> <span style='color:{MUTED}'>{e(c['position'])} &middot; "
-          f"{e(team(c['nfl_team']))} &middot; {num(c['percent_owned'], 0)}% owned</span>", margin="0 0 4px"),
-        "".join(p("&bull; " + e(w), INK, 14, margin="0 0 2px") for w in why_hidden(c)),
-        p(f"Expected pts/game {num(c['xfp_recent'])} &middot; ESPN week proj {proj_text(c['projected_points_week'])} "
-          f"&middot; {matchup_text({'opponent': c['opponent'], 'opponent_rank': c['opponent_pos_rank'], 'matchup': rank_label(c['opponent_pos_rank']), 'on_bye': c.get('bye_week') == week})}",
-          MUTED, 13, margin="4px 0 2px"),
-        p(gain_txt + td, MUTED, 13, margin="0 0 2px") if gain_txt or td else "",
-        p(e(news["latest_news"]), MUTED, 12, margin="4px 0 0") if news.get("latest_news") else "",
-    ]
-    return box("".join(lines), "good" if (gain or 0) > 0 else None)
-
-
-def rank_label(rank):
-    return None if rank is None else "tough" if rank <= 8 else "easy" if rank >= 25 else "neutral"
+def upgrade_card(u, extra) -> str:
+    """Add/drop pair: the add in green, the drop in red, then the evidence."""
+    a, d = u["add"], u["drop"]
+    news = extra.get(a["player_id"], {})
+    gap_text = (f"Experts rank him {u['gap']:.0f} spots higher overall for the rest of the season"
+                if u["compared_on"] == "overall" else f"Experts rank him {u['gap']:.0f} spots higher at {e(a['position'])}")
+    facts = [f"{num(a['percent_owned'], 0)}% owned on ESPN"]
+    if a.get("xfp_recent") is not None:
+        facts.append(f"usage worth {num(a['xfp_recent'])} pts/game")
+    if a.get("week_pos_rank") is not None:
+        facts.append(f"this week {e(a['position'])}{a['week_pos_rank']}")
+    if a.get("availability") in ("out", "uncertain"):
+        facts.append(f"{e(a['availability'])}: {e(a.get('availability_reason'))}")
+    side = lambda kind, verb, pl_, label: (
+        f'<td style="width:50%;vertical-align:top;padding:4px"><div style="background:{STATUS[kind][1]};'
+        f'border-radius:12px;padding:12px">{pill(verb, kind)}'
+        f'<div style="margin-top:8px;font-size:17px;font-weight:700;color:{INK}">{e(pl_["player_name"])}</div>'
+        f'<div style="font-size:12px;color:{MUTED}">{e(pl_["position"])} &middot; {e(team(pl_["nfl_team"]))}</div>'
+        f'<div style="margin-top:8px;font-size:24px;font-weight:700;letter-spacing:-0.5px;color:{STATUS[kind][0]}">{e(label)}</div>'
+        f'<div style="font-size:11px;color:{FAINT}">rest-of-season rank</div></div></td>')
+    body = (f'<table role="presentation" style="width:100%;border-collapse:separate;border-spacing:0"><tr>'
+            f'{side("good", "Add", a, u["add_label"])}{side("act", "Drop", d, u["drop_label"])}</tr></table>'
+            + p(e(gap_text) + ".", INK, 14, 600, "10px 0 4px")
+            + p(" &middot; ".join(facts), MUTED, 13, margin="0 0 2px"))
+    if u.get("dropped_by"):
+        body += p(f"Dropped by {e(u['dropped_by'])} since the last snapshot: move before someone else does.",
+                  STATUS["act"][0], 13, 600, "4px 0 2px")
+    if news.get("latest_news"):
+        body += p(e(news["latest_news"]), MUTED, 12, margin="6px 0 0")
+    return (f'<div style="border:1px solid {LINE};border-radius:16px;padding:12px;margin:0 0 14px;background:{CARD}">'
+            f'{body}</div>')
 
 
 def waivers_html(r, extra, **page_opts) -> str:
-    w = r["waivers"]
-    body = ""
+    v, w = r["value"], r["waivers"]
+    body = p(f"Ranks are FantasyPros expert consensus for the rest of the season (updated {e(v['ros_scraped'])}). "
+             f"A free agent shows up here only if the experts rank him clearly above one of your bench players.",
+             MUTED, 13, margin="0 0 4px")
+
+    body += h2("Upgrades")
+    if v["upgrades"]:
+        body += "".join(upgrade_card(u, extra) for u in v["upgrades"])
+    else:
+        body += p(f"{dot('good')}&nbsp; No free agent beats your bench right now.", INK)
+
+    rows = []
+    for pl_ in v["audit"]:
+        kind, label = TIER_STATUS[pl_["tier"]]
+        note = ""
+        if pl_["lineup_slot"] == "IR":
+            note = "On IR"
+        elif pl_["tier"] == "droppable" and pl_["best_fa"]:
+            note = f"Free agent {pl_['best_fa']} is {pl_['best_fa_label']}"
+        name = f'<div style="font-weight:600">{e(pl_["player_name"])}</div>'
+        name += f'<div style="font-size:12px;color:{STATUS[kind][0]}">{e(label)}{" &middot; " + e(note) if note else ""}</div>'
+        slot = "Bench" if pl_["lineup_slot"] == "BE" else slot_label(pl_["lineup_slot"])
+        rows.append([dot(kind), name, e(pl_["ros_label"]), e(slot)])
+    order = {"core": 0, "starter": 1, "depth": 2, "droppable": 3}
+    rows = [row for _, row in sorted(zip(v["audit"], rows), key=lambda t: (order[t[0]["tier"]], t[0]["ros_pos_rank"] or 999))]
+    body += h2("Your roster")
+    body += table(["", "Player", "ROS rank", "Slot"], rows, ["left", "left", "right", "left"])
+    body += p(f"{dot('good')} Core / starter &nbsp;&nbsp; {dot('watch')} Depth &nbsp;&nbsp; "
+              f"{dot('act')} Droppable: a free agent at his position ranks clearly higher, or he's below "
+              f"roster-worthy for a 10-team league", FAINT, 12)
+
+    if v["watch"]:
+        body += h2("Watch list")
+        body += p("Not upgrades yet. Their usage is rising (or they're a stash) before the experts have "
+                  "moved them up. Worth a look if your bench thins out.", MUTED, 13)
+        body += box("".join(
+            p(f"{dot('watch')}&nbsp; <b>{e(c['player_name'])}</b> <span style='color:{MUTED}'>{e(c['position'])} &middot; "
+              f"{e(team(c['nfl_team']))} &middot; {e(c['ros_label'])}</span><br>"
+              f"<span style='font-size:13px;color:{MUTED}'>{e('; '.join(c['reasons']))}</span>", margin="0 0 8px")
+            for c in v["watch"]))
+
     if w["holes"]:
         body += h2("Roster holes")
         rows = []
         for h in w["holes"]:
-            opts = ", ".join(f"{e(o['player_name'])} ({num(o['value'])})" for o in h["options"]) or "none found"
+            opts = ", ".join(e(o["player_name"]) for o in h["options"]) or "none found"
             rows.append([str(h["week"]), e(slot_label(h["position"])), f"{h['have']} of {h['need']}", opts])
-        body += table(["Week", "Slot", "Available", "Best options (value)"], rows)
+        body += table(["Week", "Slot", "Available", "Options"], rows)
 
-    body += h2("Hidden value")
-    body += p("Low-owned players whose usage says more than their box scores: expected points ahead of "
-              "actual, a growing role, or a starter ahead of them out. Sorted by gain over your weakest "
-              "player at the position.", MUTED, 13)
-    body += "".join(waiver_card(c, extra, r["week"]) for c in w["hidden"]) or p("None this week.", MUTED)
-
-    body += h2("Best available by position")
-    for pos, cands in w["by_position"].items():
-        rows = [[e(c["player_name"]) + (" &#9733;" if c["hidden_value"] else ""), e(team(c["nfl_team"])),
-                 num(c["percent_owned"], 0) + "%", num(c["value"]),
-                 f"{c['gain_over_my_weakest']:+.1f}" if c["gain_over_my_weakest"] is not None else "-"]
-                for c in cands]
-        body += p(f"<b>{e(pos)}</b>", ACCENT, 14, margin="10px 0 4px")
-        body += table(["Player", "Team", "Owned", "Value", "vs yours"], rows, ["left", "left", "right", "right", "right"])
-    body += p("Value = expected points per game from recent usage (QB/RB/WR/TE) or ESPN's week projection "
-              "(K, D/ST). &#9733; = hidden value.", MUTED, 12)
+    body += h2("Top free agents")
+    rows = [[e(pos), ", ".join(f"{e(c['player_name'])} ({e(c['ros_label'])})" for c in cands) or "-"]
+            for pos, cands in v["top_free_agents"].items()]
+    body += table(["Pos", "Best available by expert rank"], rows)
     return page(f"Week {r['week']} waivers", f"{r['league']['league_name']} · {r['teams'].get(str(r['team_id']), '')}",
                 body + footer(r), **page_opts)
 
@@ -417,8 +446,9 @@ def fetch_free_agent_news(r, cfg) -> dict:
     from espn_api.football import League
     from extract import news_and_prop_rows
 
-    w = r["waivers"]
-    ids = list(dict.fromkeys([c["player_id"] for c in w["hidden"]]))
+    v = r["value"]
+    ids = list(dict.fromkeys([u["add"]["player_id"] for u in v["upgrades"]] +
+                             [c["player_id"] for c in v["watch"]]))
     league = League(league_id=cfg["league"]["league_id"], year=cfg["league"]["season"], fetch_league=False)
     news, props = news_and_prop_rows(league, ids)
     out: dict = {}

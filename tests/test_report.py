@@ -57,11 +57,13 @@ def test_nfl_teams_show_nicknames():
     assert matchup_text({"opponent": "SF", "opponent_rank": 3, "matchup": "tough"}).startswith("vs 49ers")
 
 
-def test_waivers_report_lists_hidden_value(result):
+def test_waivers_report_shows_upgrades_and_roster(result):
     html = waivers_html(result, {})
-    assert "Hidden value" in html
-    for c in result["waivers"]["hidden"]:
-        assert c["player_name"].replace("'", "&#x27;") in html
+    assert "Upgrades" in html and "Your roster" in html
+    for u in result["value"]["upgrades"]:
+        assert u["add"]["player_name"].replace("'", "&#x27;") in html
+    if not result["value"]["upgrades"]:
+        assert "No free agent beats your bench" in html
 
 
 def test_drops_report_handles_missing_snapshot(result):

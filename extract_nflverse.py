@@ -32,7 +32,14 @@ KEYS = {
     "nfl-snaps": ("week", "pfr_player_id"),
     "nfl-stats": ("week", "gsis_id"),
     "nfl-opportunity": ("week", "gsis_id"),
+    "fp-ros": ("fantasypros_id",),
+    "fp-week": ("fantasypros_id",),
 }
+
+# FantasyPros expert consensus (ECR) pages, one position each, listed in consensus order.
+ROS_PAGES = {"ros-qb": "QB", "ros-ppr-rb": "RB", "ros-ppr-wr": "WR", "ros-ppr-te": "TE", "ros-k": "K", "ros-dst": "D/ST"}
+WEEK_PAGES = {"qb": "QB", "ppr-rb": "RB", "ppr-wr": "WR", "ppr-te": "TE", "k": "K", "dst": "D/ST"}
+FP_TEAM_TO_ESPN = {"JAC": "JAX", "WAS": "WSH"}  # every other abbreviation matches ESPN's
 
 
 def player_ids(season: int) -> pl.DataFrame:
@@ -77,6 +84,51 @@ def opportunity(season: int, ids: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def fp_ids() -> pl.DataFrame:
+    """FantasyPros id -> ESPN id (DynastyProcess crosswalk). D/STs have no entry; they join on team."""
+    return (nfl.load_ff_playerids()
+            .select(pl.col("fantasypros_id").cast(pl.Int64, strict=False), pl.col("espn_id").cast(pl.Int64, strict=False))
+            .drop_nulls("fantasypros_id").unique("fantasypros_id"))
+
+
+def espn_team(col: str) -> pl.Expr:
+    return pl.col(col).replace(FP_TEAM_TO_ESPN)
+
+
+def fp_ros(ids: pl.DataFrame) -> pl.DataFrame:
+    """Rest-of-season consensus: position rank from each position page, plus the overall PPR rank
+    (comparable across RB/WR/TE/QB) where the player appears on the overall page."""
+    raw = nfl.load_ff_rankings("draft").with_columns(pl.col("id").cast(pl.Int64, strict=False))
+    pages = []
+    for page, pos in ROS_PAGES.items():
+        df = raw.filter(pl.col("fp_page") == f"/nfl/rankings/{page}.php").sort("ecr")
+        pages.append(df.select(
+            pl.col("id").alias("fantasypros_id"), pl.col("player"), pl.lit(pos).alias("position"),
+            espn_team("team").alias("nfl_team"),
+            pl.int_range(1, pl.len() + 1).alias("ros_pos_rank"),
+            pl.col("ecr").alias("ros_pos_ecr"), "sd", "best", "worst", "scrape_date"))
+    overall = (raw.filter(pl.col("fp_page") == "/nfl/rankings/ros-ppr-overall.php")
+               .select(pl.col("id").alias("fantasypros_id"), pl.col("ecr").alias("ros_overall_ecr")))
+    return (pl.concat(pages).unique("fantasypros_id", keep="first")
+            .join(overall, on="fantasypros_id", how="left")
+            .join(ids, on="fantasypros_id", how="left"))
+
+
+def fp_week(ids: pl.DataFrame) -> pl.DataFrame:
+    """This week's consensus start/sit rankings by position."""
+    raw = nfl.load_ff_rankings("week").with_columns(pl.col("fantasypros_id").cast(pl.Int64, strict=False))
+    return (raw.filter(pl.col("page").is_in(list(WEEK_PAGES)))
+            .with_columns(pl.col("page").replace(WEEK_PAGES).alias("position"))
+            .sort("page", "ecr")
+            .select("fantasypros_id", pl.col("player_name").alias("player"), "position",
+                    espn_team("team").alias("nfl_team"),
+                    pl.int_range(1, pl.len() + 1).over("page").alias("week_pos_rank"),
+                    pl.col("ecr").alias("week_ecr"), "start_sit_grade",
+                    pl.col("player_owned_avg").alias("fp_owned_avg"), "scrape_date")
+            .unique("fantasypros_id", keep="first")
+            .join(ids, on="fantasypros_id", how="left"))
+
+
 def main() -> int:
     cfg = load_config()
     season = cfg["league"]["season"]
@@ -92,11 +144,17 @@ def main() -> int:
         "nfl-stats": stats(season, ids),
         "nfl-opportunity": opportunity(season, ids),
     }
+    fp = fp_ids()
+    frames["fp-ros"] = fp_ros(fp)
+    frames["fp-week"] = fp_week(fp)
 
     print(f"Writing to {out_dir}")
     for name, df in frames.items():
         write_csv(out_dir, run_date, name, df.columns, KEYS[name], df.to_dicts())
-        if name != "nfl-player-ids":
+        if name.startswith("fp-"):
+            print(f"      scraped {df['scrape_date'].unique().to_list()}, "
+                  f"non-D/ST rows without espn_id: {df.filter(pl.col('position') != 'D/ST')['espn_id'].null_count()}")
+        elif name != "nfl-player-ids":
             print(f"      weeks {df['week'].min()}-{df['week'].max()}, "
                   f"rows without espn_id: {df['espn_id'].null_count()}")
     return 0

@@ -23,6 +23,8 @@ Booleans are `True` / `False`. Multi-valued cells are `|`-separated.
 | `nfl-snaps` | skill player × week (regular season) | `week, pfr_player_id` | nflverse `load_snap_counts()` |
 | `nfl-stats` | skill player × week (regular season) | `week, gsis_id` | nflverse `load_player_stats()` |
 | `nfl-opportunity` | skill player × week | `week, gsis_id` | ffverse `load_ff_opportunity()` |
+| `fp-ros` | ranked player, rest of season | `fantasypros_id` | FantasyPros ECR via `load_ff_rankings("draft")` |
+| `fp-week` | ranked player, this week | `fantasypros_id` | FantasyPros ECR via `load_ff_rankings("week")` |
 
 ## Notes by file
 
@@ -96,3 +98,9 @@ player table and joins to ESPN `player_id`; rows without one are kept. `offense_
 `target_share` and `air_yards_share` are fractions (0-1). `total_fantasy_points_exp` is the
 points a player's usage was worth on average under ffopportunity's PPR scoring (close to, but
 not exactly, this league's rules); `_diff` = actual - expected.
+
+**fp-ros / fp-week**: FantasyPros expert consensus rankings (PPR for RB/WR/TE). `ros_pos_rank` /
+`week_pos_rank` = order on that position's page; `ros_overall_ecr` = average rank on the overall
+ROS page (compares RB/WR/TE/QB). `espn_id` from the DynastyProcess crosswalk; D/STs have none and
+join on `nfl_team` (FantasyPros JAC/WAS mapped to JAX/WSH). ROS is refreshed weekly upstream,
+weekly ranks daily (`scrape_date`).

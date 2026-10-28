@@ -127,6 +127,25 @@ refreshes; about 500 Actions minutes a month, leaving room for the fishing proje
 Emails are now only new valuable drops (each sent once) and on-demand reports. Team names are
 shown (user's choice); pages are noindex.
 
+### Waiver valuation, revised after research (2026-10-28)
+Trigger: Cam Skattebo (RB24 by expert consensus) sat on waivers for about a day after another
+team dropped him and the old logic buried him (it required <25% owned, ranked on usage only, and
+compared against a starter). Research summary:
+- Expert consensus rest-of-season rankings (FantasyPros ECR) are the most reliable single value
+  measure; the consensus regularly beats nearly every individual expert in FantasyPros' accuracy
+  studies.
+- Opportunity (targets, target share, touches, weighted opportunity) is the stickiest, most
+  predictive production signal; efficiency and touchdowns are not. Used as an early warning.
+- Value over replacement: judge players against the best player on this league's waiver wire.
+
+Built: `extract_nflverse.py` pulls FantasyPros ROS and weekly consensus (free via nflreadpy,
+mapped to ESPN ids; D/STs by team). `analytics/value.py` assigns each of my players a tier
+(core / starter / depth / droppable), finds upgrades (a free agent ranked at least 25 overall
+spots above a bench player for RB/WR/TE, or 5 position spots for QB/K/D/ST; starters and IR never
+dropped; keeps starters + 1 backup at RB and WR), and a watch list (rising usage, stashes).
+Upgrades are emailed once each and lead the Waivers page; a league drop alerts only if it is
+an upgrade. A 7 AM ET refresh catches overnight waiver moves.
+
 ## Status (2026-10-27): done for now
 Everything above is built, tested (46 tests) and running on schedule.
 
@@ -142,4 +161,5 @@ Everything above is built, tested (46 tests) and running on schedule.
 - Drop monitor: **snapshot diff, no cookies** (decided 2026-10-27).
 - Schedule runtime: **GitHub Actions** (decided 2026-10-27).
 - Email: sent from the user's personal Gmail with an app password (decided 2026-10-27).
+- Player value anchored on FantasyPros expert consensus ROS ranks (decided 2026-10-28).
 - No Claude/LLM at run time; the pipeline is plain Python (decided 2026-10-27).

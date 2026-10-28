@@ -35,14 +35,14 @@ The pages are public to anyone with the link and ask search engines not to index
 
 | When | What happens |
 |---|---|
-| Every 3 hours, 9 AM-9 PM | Site refreshes; a valuable drop is emailed once |
+| 7 AM, then every 3 hours 9 AM-9 PM | Site refreshes; a new waiver upgrade is emailed once |
 | Sunday 11:15, 11:45 AM, 12:15, 12:45 PM | Extra refreshes for inactives before 1 PM games |
 | Actions > Fantasy reports > Run workflow | Refresh now; optionally also email a report |
 
 Secrets in this repo (Settings > Secrets and variables > Actions):
 - `SITE_TOKEN`: fine-grained personal access token, repository access **only**
   `BlakeZurman/espn-fantasy-site`, permission Contents: Read and write.
-- `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `REPORT_TO`: for drop alerts and on-demand emails
+- `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `REPORT_TO`: for upgrade alerts and on-demand emails
   (Gmail app password: Google Account > Security > 2-Step Verification > App passwords).
 
 Without `SITE_TOKEN` the runs still work; pages are saved as run artifacts instead of published.

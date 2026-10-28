@@ -15,19 +15,19 @@ BASE = {
 }
 
 
-def test_drop_alerts_are_emailed_once(tmp_path, monkeypatch):
+def test_upgrade_alerts_are_emailed_once(tmp_path, monkeypatch):
     import pipeline
     monkeypatch.setattr(pipeline, "STATE", tmp_path)
-    monkeypatch.setattr(pipeline, "ALERTED", tmp_path / "alerted-drops.txt")
-    r = {"drops": {"compared_to": "2026-10-27", "dropped": [
-        {"player_id": 1, "player_name": "Kendrick Bourne", "alert": True},
-        {"player_id": 2, "player_name": "Nobody", "alert": False}]}}
-    first = pipeline.new_drop_alerts(r)
-    assert [d["player_id"] for d in first] == [1]
-    pipeline.remember_alerts(r, first)
-    assert pipeline.new_drop_alerts(r) == []                       # later refresh, same day
-    next_day = {"drops": {**r["drops"], "compared_to": "2026-10-28"}}
-    assert [d["player_id"] for d in pipeline.new_drop_alerts(next_day)] == [1]
+    monkeypatch.setattr(pipeline, "ALERTED", tmp_path / "alerted-upgrades.txt")
+    up = {"add": {"player_id": 1, "player_name": "Cam Skattebo"}, "drop": {"player_id": 9, "player_name": "Tyler Allgeier"},
+          "add_label": "RB24", "drop_label": "RB42"}
+    r = {"value": {"upgrades": [up]}}
+    assert pipeline.new_upgrade_alerts(r) == [up]
+    pipeline.remember_alerts([up])
+    assert pipeline.new_upgrade_alerts(r) == []                      # later refresh: no repeat
+    other_drop = {**up, "drop": {"player_id": 8, "player_name": "J.K. Dobbins"}}
+    assert pipeline.new_upgrade_alerts({"value": {"upgrades": [other_drop]}}) == [other_drop]
+    assert pipeline.upgrade_subject([up]) == "Waiver upgrade: add Cam Skattebo (RB24), drop Tyler Allgeier"
 
 
 def test_season_over_detection_and_email():

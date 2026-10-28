@@ -27,3 +27,18 @@ low_owned_pct = 25
 # Drop monitor: a dropped player is worth an alert if either is true
 drop_alert_min_xfp = 8.0
 drop_alert_min_owned_pct = 30
+# Expert-consensus value (FantasyPros rest-of-season ranks). A free agent is an upgrade when he
+# ranks this much better than one of my bench players: overall rank for RB/WR/TE (flex), position
+# rank for QB, K and D/ST.
+upgrade_min_overall_gap = 25
+upgrade_min_pos_gap = 5
+watch_limit = 6
+
+# Position-rank cutoffs for core / starter / depth in this 10-team league; worse is droppable.
+[analytics.tiers]
+QB = [6, 12, 20]
+RB = [12, 24, 40]
+WR = [12, 30, 50]
+TE = [5, 10, 16]
+K = [5, 12, 20]
+"D/ST" = [5, 12, 20]
