@@ -93,11 +93,16 @@ def page(title, subtitle, body, nav: str = "", web: bool = False) -> str:
     """Full HTML document. `nav` goes above the title; `web` adds tags for the public site
     (no search indexing)."""
     web_head = '<meta name="robots" content="noindex,nofollow">' if web else ""
+    # On the web, keep the title 44px below the iPhone's safe area: the top band of the screen blurs what's
+    # behind it (shared rule: C:\dev\ios-web-style\STYLE.md section 4). Email clients ignore env(), so the
+    # email keeps its plain 20px.
+    viewport = "width=device-width,initial-scale=1" + (",viewport-fit=cover" if web else "")
+    outer_pad = "calc(env(safe-area-inset-top,0px) + 44px) 12px 20px" if web else "20px 12px"
     return f"""<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html><head><meta charset="utf-8"><meta name="viewport" content="{viewport}">
 <meta name="color-scheme" content="light">{web_head}<title>{e(title)}</title></head>
 <body style="margin:0;padding:0;background:{BG};font-family:{FONT};color:{INK};-webkit-font-smoothing:antialiased">
-<div style="max-width:640px;margin:0 auto;padding:20px 12px">
+<div style="max-width:640px;margin:0 auto;padding:{outer_pad}">
 {nav}
 <div style="padding:4px 8px 16px">
 <h1 style="margin:0;font-size:28px;font-weight:700;letter-spacing:-0.6px;color:{INK}">{e(title)}</h1>

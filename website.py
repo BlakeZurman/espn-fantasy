@@ -21,7 +21,7 @@ def nav(active: str) -> str:
     """iOS-style segmented control linking the three pages."""
     cells = "".join(
         f'<td style="width:33%;text-align:center;padding:2px">'
-        f'<a href="{href}" style="display:block;padding:7px 0;border-radius:9px;text-decoration:none;'
+        f'<a href="{href}" style="display:block;padding:7px 10px;border-radius:9px;text-decoration:none;'
         f'font-size:14px;font-weight:600;'
         + (f'background:{CARD};color:{INK};box-shadow:0 1px 3px rgba(0,0,0,0.12)' if href == active
            else f'color:{FAINT}')
