@@ -31,7 +31,9 @@ Live site: **https://blakezurman.github.io/espn-fantasy-site/** (Lineup, Waivers
 The pages are public to anyone with the link and ask search engines not to index them.
 
 `.github/workflows/reports.yml` runs `pipeline.py` and pushes `output/site/` to the public repo
-`BlakeZurman/espn-fantasy-site`, which GitHub Pages serves (Eastern time):
+`BlakeZurman/espn-fantasy-site`, which GitHub Pages serves. A Cloudflare Worker (`scheduler/`,
+named `espn-fantasy-scheduler`) starts it on time, because GitHub's own schedule skipped or delayed
+runs by hours. Times are Eastern and follow daylight saving:
 
 | When | What happens |
 |---|---|
@@ -47,6 +49,14 @@ Secrets in this repo (Settings > Secrets and variables > Actions):
 
 Without `SITE_TOKEN` the runs still work; pages are saved as run artifacts instead of published.
 
+Scheduler secrets (used by `.github/workflows/deploy-scheduler.yml`, which deploys `scheduler/`
+whenever it changes; the schedule lives in `scheduler/worker.mjs`, checked by `scheduler/test.mjs`):
+- `SCHEDULER_GITHUB_TOKEN`: fine-grained token, repository access **only** `BlakeZurman/espn-fantasy`,
+  permission Actions: Read and write. When it expires, make a new one, update the secret, then
+  Actions > Deploy scheduler > Run workflow.
+- `CLOUDFLARE_API_TOKEN` ("Edit Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`.
+
 **End of season:** the first run after the final fantasy week sends one "season complete" email,
-switches the site to a "season complete" page, and disables the workflow. Next season: change `season` in `config.toml`, push, then Actions >
+switches the site to a "season complete" page, and disables the workflow (the Worker keeps firing
+but GitHub refuses to start a disabled workflow, so nothing runs). Next season: change `season` in `config.toml`, push, then Actions >
 Fantasy reports > Enable workflow (and delete the old `state-...` cache under Actions > Caches).

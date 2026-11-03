@@ -1,13 +1,10 @@
 name: Fantasy reports
 
 # Refreshes the public site (BlakeZurman/espn-fantasy-site, served by GitHub Pages) and emails
-# only new waiver upgrades (a free agent the experts rank clearly above one of my bench players). Cron times are UTC, set for Eastern Standard Time; during EDT each run
-# lands one hour later. GitHub may start scheduled runs 5-30 min late.
+# only new waiver upgrades (a free agent the experts rank clearly above one of my bench players).
+# No GitHub schedule: it skipped and delayed runs by hours. The Cloudflare Worker in scheduler/
+# starts this workflow (email: none) at the Eastern times listed in scheduler/worker.mjs.
 on:
-  schedule:
-    - cron: "0 12 * * *"              # 7 AM ET, right after ESPN processes waivers overnight
-    - cron: "0 2,14,17,20,23 * * *"   # every 3 hours, 9 AM-9 PM ET
-    - cron: "15,45 16,17 * * 0"       # Sunday 11:15 AM-12:45 PM ET: inactives before 1 PM games
   workflow_dispatch:
     inputs:
       email:
