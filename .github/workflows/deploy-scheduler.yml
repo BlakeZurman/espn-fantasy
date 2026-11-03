@@ -1,0 +1,38 @@
+name: Deploy scheduler
+
+# Publishes scheduler/ (the Cloudflare Worker that starts "Fantasy reports" on time).
+# Runs when scheduler/ changes on main, or by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+    paths: ["scheduler/**", ".github/workflows/deploy-scheduler.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check the schedule
+        run: node scheduler/test.mjs
+
+      # CLOUDFLARE_API_TOKEN: Cloudflare token from the "Edit Cloudflare Workers" template.
+      # SCHEDULER_GITHUB_TOKEN: fine-grained GitHub token, only this repo, Actions: Read and write.
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: scheduler
+          command: deploy
+          secrets: GITHUB_TOKEN
+        env:
+          GITHUB_TOKEN: ${{ secrets.SCHEDULER_GITHUB_TOKEN }}

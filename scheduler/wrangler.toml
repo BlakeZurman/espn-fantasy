@@ -1,0 +1,9 @@
+# Cloudflare Worker that starts the reports workflow on schedule (see worker.mjs).
+# Deployed by .github/workflows/deploy-scheduler.yml; secret GITHUB_TOKEN is set there too.
+name = "espn-fantasy-scheduler"
+main = "worker.mjs"
+compatibility_date = "2026-10-01"
+workers_dev = false   # no public URL: it only runs on the timer
+
+[triggers]
+crons = ["*/15 * * * *"]
