@@ -5,10 +5,25 @@
 const REPO = "BlakeZurman/espn-fantasy";
 const WORKFLOW = "reports.yml";
 
-// Eastern times, "HH:MM". Daily: 7 AM right after ESPN processes waivers, then every 3 hours.
-const DAILY = ["07:00", "09:00", "12:00", "15:00", "18:00", "21:00"];
-// Sunday extras: catch inactives before the 1 PM games.
-const SUNDAY = ["11:15", "11:45", "12:15", "12:45"];
+// Every 15 minutes from start to end, inclusive: ["11:00", "11:15", ...].
+function every15(start, end) {
+  const toMin = (s) => +s.slice(0, 2) * 60 + +s.slice(3);
+  const out = [];
+  for (let m = toMin(start); m <= toMin(end); m += 15) {
+    out.push(`${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+// Eastern times, "HH:MM", multiples of 15 minutes (the Worker fires every 15).
+// Daily: every hour from 7 AM (right after ESPN processes waivers) to 11 PM.
+export const DAILY = every15("07:00", "23:00").filter((t) => t.endsWith(":00"));
+// Game days: every 15 minutes in the run-up to kickoff, to catch inactives and late news.
+export const GAME_DAYS = {
+  Sun: every15("11:00", "13:00"),  // 1 PM games (inactives come out ~11:30)
+  Mon: every15("19:00", "20:15"),  // Monday night, 8:15 PM kickoff
+  Thu: every15("19:00", "20:15"),  // Thursday night, 8:15 PM kickoff
+};
 
 export function isRunTime(date) {
   const parts = Object.fromEntries(
@@ -16,7 +31,7 @@ export function isRunTime(date) {
       timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).formatToParts(date).map((p) => [p.type, p.value]));
   const hhmm = `${parts.hour}:${parts.minute}`;
-  return DAILY.includes(hhmm) || (parts.weekday === "Sun" && SUNDAY.includes(hhmm));
+  return DAILY.includes(hhmm) || (GAME_DAYS[parts.weekday] || []).includes(hhmm);
 }
 
 async function dispatch(token) {

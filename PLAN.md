@@ -122,8 +122,9 @@ pipeline run on GitHub Actions ~2-3 min.
 Reports moved from email to a public GitHub Pages site,
 https://blakezurman.github.io/espn-fantasy-site/, built by `website.py` and pushed by the
 workflow to the public repo `BlakeZurman/espn-fantasy-site` (same pattern as the user's
-`inshore-briefing` project). Refreshes every 3 hours 9 AM-9 PM ET plus Sunday pre-kickoff
-refreshes; about 500 Actions minutes a month, leaving room for the fishing project (~400).
+`inshore-briefing` project). Since 2026-11-04 (owner's choice): hourly 7 AM-11 PM ET, plus every
+15 min Sun 11 AM-1 PM and Mon/Thu 7-8:15 PM; about 600 runs (~600 Actions minutes) a month of the
+2,000 free minutes shared by the private repos (fishing ~200, Job Radar ~300).
 Emails are now only new valuable drops (each sent once) and on-demand reports. Team names are
 shown (user's choice); pages are noindex.
 

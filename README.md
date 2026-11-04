@@ -37,8 +37,9 @@ runs by hours. Times are Eastern and follow daylight saving:
 
 | When | What happens |
 |---|---|
-| 7 AM, then every 3 hours 9 AM-9 PM | Site refreshes; a new waiver upgrade is emailed once |
-| Sunday 11:15, 11:45 AM, 12:15, 12:45 PM | Extra refreshes for inactives before 1 PM games |
+| Every hour, 7 AM-11 PM | Site refreshes; a new waiver upgrade is emailed once |
+| Sunday every 15 min, 11 AM-1 PM | Extra refreshes for inactives before the 1 PM games |
+| Monday and Thursday every 15 min, 7-8:15 PM | Extra refreshes before the 8:15 PM night games |
 | Actions > Fantasy reports > Run workflow | Refresh now; optionally also email a report |
 
 Secrets in this repo (Settings > Secrets and variables > Actions):
