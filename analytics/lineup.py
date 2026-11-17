@@ -123,7 +123,7 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     points = lambda p: (p["projected_points"] or 0) if available(p) else 0
     changes = {
         "start": [{"name": by_id[pid]["player_name"], "slot": slot, "projected": by_id[pid]["projected_points"]}
-                  for pid, slot in best.items() if not by_id[pid]["is_starter"]],
+                  for pid, slot in best.items() if not by_id[pid]["is_starter"] and available(by_id[pid])],
         "bench": [{"name": p["player_name"], "slot": p["lineup_slot"], "projected": p["projected_points"],
                    "reason": None if available(p) else "bye" if p["on_bye"]
                    else p.get("availability_reason") or p["injury_status"].lower()}

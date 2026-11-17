@@ -105,6 +105,7 @@ FULL = roster(
     (16, "Bench WR c", "WR", "BE", "ACTIVE", "starter", 70.0),
     (17, "IR guy", "RB", "IR", "INJURY_RESERVE", "depth", 130.0),
 )
+STARTERS = set(range(1, 10))  # ids 1-9 fill the starting slots
 DST_HOLE = {"week": 11, "position": "D/ST", "have": 0, "need": 1,
             "options": [{"player_id": 90, "player_name": "Steelers", "position": "D/ST", "projected_points_week": 7.0}]}
 RB_HOLE = {"week": 11, "position": "RB", "have": 1, "need": 2,
@@ -112,7 +113,7 @@ RB_HOLE = {"week": 11, "position": "RB", "have": 1, "need": 2,
 
 
 def test_full_roster_drops_injured_droppable_first_then_worst_overall_depth():
-    plans = make_room(FULL, [DST_HOLE, RB_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)
+    plans = make_room(FULL, [DST_HOLE, RB_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, EVEN)
     assert [p["drop"]["player_name"] for p in plans] == ["Hurt RB", "Bench RB"]
     assert all(p["worth_it"] for p in plans)
     assert plans[1]["win_after"] > plans[1]["win_before"]
@@ -120,7 +121,7 @@ def test_full_roster_drops_injured_droppable_first_then_worst_overall_depth():
 
 def test_starters_core_and_needed_players_are_never_dropped():
     plans = make_room(FULL, [DST_HOLE, RB_HOLE, DST_HOLE, RB_HOLE, DST_HOLE], SLOT_COUNTS,
-                      {11, 14}, [], KEEP, EVEN)
+                      STARTERS | {11, 14}, [], KEEP, EVEN)
     dropped = [p["drop"]["player_name"] for p in plans if p["drop"]]
     # Bench RB / TE are needed this week; Backup QB is core and Bench WR c is starter tier.
     assert dropped == ["Hurt RB", "Bench WR b", "Bench WR a"]
@@ -129,16 +130,16 @@ def test_starters_core_and_needed_players_are_never_dropped():
 
 def test_open_spot_and_open_ir_come_before_a_drop():
     short = [p for p in FULL if p["player_name"] != "Bench WR c"]
-    assert make_room(short, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]["room"] == "open spot"
+    assert make_room(short, [DST_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, EVEN)[0]["room"] == "open spot"
     no_ir = [p for p in FULL if p["player_name"] != "IR guy"]
-    plan = make_room(no_ir, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]
+    plan = make_room(no_ir, [DST_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, EVEN)[0]
     assert plan["room"] == "IR" and plan["ir_move"]["player_name"] == "Hurt RB" and plan["drop"] is None
 
 
 def test_depth_drop_that_barely_moves_a_lopsided_matchup_is_optional():
     lopsided = {**EVEN, "my_mean": 160.0}
     rows = [{**p, "tier": "core"} if p["player_name"] == "Hurt RB" else p for p in FULL]  # still a full roster
-    plan = make_room(rows, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, lopsided)[0]
+    plan = make_room(rows, [DST_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, lopsided)[0]
     assert plan["drop"]["tier"] == "depth" and not plan["worth_it"]
 
 
@@ -168,11 +169,19 @@ def test_streamer_covering_this_weeks_bye_is_not_a_spare():
 def test_spare_dst_is_dropped_before_any_depth_player_even_at_starter_tier():
     rows = with_steelers("BE")
     spares = spare_streamers(rows, SLOT_COUNTS, keep_ids={8})
-    plan = make_room(rows, [RB_HOLE], SLOT_COUNTS, {8}, [], KEEP, EVEN, spares)[0]
+    plan = make_room(rows, [RB_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, EVEN, spares)[0]
     assert plan["drop"]["player_name"] == "Steelers" and plan["drop"]["spare"] and plan["worth_it"]
 
 
 def test_dst_bye_pickup_is_a_one_week_stream():
-    plan = make_room(FULL, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]
+    plan = make_room(FULL, [DST_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, EVEN)[0]
     assert plan["stream"] and plan["regular"] == "DST"
-    assert not make_room(FULL, [RB_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]["stream"]
+    assert not make_room(FULL, [RB_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, EVEN)[0]["stream"]
+
+
+def test_injured_player_left_in_a_starting_slot_is_still_the_first_drop():
+    # ESPN has Hurt RB in an RB slot (the suggested lineup benches him) and RB2 (on bye) on the bench.
+    rows = [{**p, "lineup_slot": "RB"} if p["player_name"] == "Hurt RB" else
+            {**p, "lineup_slot": "BE"} if p["player_name"] == "RB2" else p for p in FULL]
+    plan = make_room(rows, [DST_HOLE], SLOT_COUNTS, STARTERS, [], KEEP, EVEN)[0]
+    assert plan["drop"]["player_name"] == "Hurt RB"

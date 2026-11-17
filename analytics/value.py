@@ -200,7 +200,9 @@ def make_room(audit: list[dict], holes: list[dict], slot_counts: dict[str, int],
     """How to fit the pickup for each of this week's roster holes, and whether it is worth it.
 
     `audit` is roster_audit(); `holes` are this week's hole fills (best option first); `keep_ids`
-    are players this week's lineup uses (starters and their backups); `win` holds this week's
+    are players this week's lineup uses (its starters and backups for questionable starters). Anyone
+    else can be dropped, including a player sitting in an ESPN starting slot that the suggested
+    lineup benches (e.g. an injured-reserve player left at RB). `win` holds this week's
     matchup totals (my_mean, my_var, opp_mean, opp_var) and projection-error SD by position (err_sd).
     Room comes from, in order: an open roster spot, moving an injured-reserve player to an open IR
     slot, then dropping a spare K / D/ST (`spares`), then the bench player the experts value least
@@ -210,7 +212,7 @@ def make_room(audit: list[dict], holes: list[dict], slot_counts: dict[str, int],
     active = [p for p in audit if p["lineup_slot"] != "IR"]
     open_spots = capacity - len(active)  # upgrades are one-for-one, so they don't change it
     open_ir = slot_counts.get("IR", 0) - sum(p["lineup_slot"] == "IR" for p in audit)
-    ir_ready = [p for p in active if p["lineup_slot"] == "BE" and p["injury_status"] == "INJURY_RESERVE"]
+    ir_ready = [p for p in active if p["player_id"] not in keep_ids and p["injury_status"] == "INJURY_RESERVE"]
 
     upgrade_drops = {u["drop"]["player_id"] for u in upgrade_pairs}
     healthy = lambda p: p["injury_status"] not in LONG_TERM_OUT
@@ -223,7 +225,7 @@ def make_room(audit: list[dict], holes: list[dict], slot_counts: dict[str, int],
 
     spare_ids = [s["player_id"] for s in spares or [] if s["player_id"] not in upgrade_drops]
     order = [p for pid in spare_ids for p in active if p["player_id"] == pid] + sorted(
-        (p for p in active if p["lineup_slot"] == "BE" and p["tier"] in HOLE_DROP_TIERS
+        (p for p in active if p["tier"] in HOLE_DROP_TIERS
          and p["player_id"] not in keep_ids | upgrade_drops | set(spare_ids)),
         key=lambda p: (TIER_ORDER[p["tier"]], healthy(p), -(p["overall_sort"] or UNRANKED_OVERALL)))
 
