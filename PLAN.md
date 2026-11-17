@@ -147,6 +147,30 @@ dropped; keeps starters + 1 backup at RB and WR), and a watch list (rising usage
 Upgrades are emailed once each and lead the Waivers page; a league drop alerts only if it is
 an upgrade. A 7 AM ET refresh catches overnight waiver moves.
 
+### Making room for pickups, and spare K / D/ST (2026-11-17)
+Trigger: week 11 "Do this" said to pick up a D/ST and an RB for byes with a full roster and no
+drop, and the first fix kept the streamed D/ST all season (a D/ST6 is "starter" tier, and nothing
+compared a second D/ST against the waiver wire).
+
+Finding (`accuracy.replacement_gap`, 2026 weeks 1-10, points per game, 5+ games): the best
+free-agent K scored 0.1 below the best K (3rd-best free agent 0.4), the best free-agent D/ST 1.8
+below the best D/ST (3rd-best 4.7). For QB/RB/WR/TE the gap is 9-19. Weekly swings for K and D/ST
+are 5-6 points, larger than those gaps. This is why FantasyPros ranks even the best D/ST around
+#165 and the best K around #190 overall, and matches the usual expert advice to stream them.
+
+Built (`analytics/value.py`):
+- `make_room`: for each of this week's roster holes, room comes from an open roster spot, then
+  an open IR slot, then a spare K/D/ST, then the bench player the experts value least (droppable
+  before depth, then worst overall rank). Starters, core and starter-tier players, this week's
+  lineup and backups for questionable starters, and anyone whose drop opens a hole in the next
+  three weeks are never dropped. A drop of a depth player counts as worth it only if the pickup
+  moves this week's win probability by 2+ points (same bar as lineup close calls); otherwise
+  "Optional".
+- A K/D/ST bye pickup is labelled "for week N only" with a reminder to drop him when the regular
+  is back.
+- `spare_streamers`: any K/D/ST beyond the starting slots that this week's lineup doesn't use
+  (the lower-ranked one) is a "Drop" on the Do this page.
+
 ## Status (2026-10-27): done for now
 Everything above is built, tested (46 tests) and running on schedule.
 

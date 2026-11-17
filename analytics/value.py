@@ -9,14 +9,32 @@ How value is judged (see PLAN.md, research of 2026-10-28):
    experts haven't caught up on yet: a watch list, never an alert on its own.
 
 Only bench players are ever offered as drops; starters and IR are left alone.
+
+Kickers and defenses are streamed, not stockpiled. In this league the best free-agent K has
+scored about as much per game as the best K, and the best free-agent D/ST within 2 points of the
+best D/ST (accuracy.replacement_gap), while their weekly swings are 5-6 points. So you keep one
+starter at each, and a spare is only worth a roster spot in the week the starter is out: a spare
+K or D/ST is the first drop, ahead of any depth player, whatever his expert tier.
+
+Making room for a one-week pickup (a bye or injury hole) uses the same expert tiers: an open
+roster spot or an open IR slot first, then the bench player the experts value least. Only
+"droppable" and "depth" players are ever given up for a one-week fill, never a player this week's
+lineup uses, and never one that would leave his position short. Whether the pickup is worth a
+drop is judged like a lineup close call: by how much it moves this week's win probability.
 """
 
 import polars as pl
+
+from analytics.lineup import DEFAULT_SD, win_probability
 
 FLEX_GROUP = {"RB", "WR", "TE"}  # compared with each other through the overall ROS rank
 UNRANKED_OVERALL = 999.0          # off the expert overall list: below every ranked player
 LONG_TERM_OUT = {"INJURY_RESERVE", "SUSPENSION"}
 TIER_NAMES = ("core", "starter", "depth", "droppable")
+TIER_ORDER = {"droppable": 0, "depth": 1, "starter": 2, "core": 3}
+HOLE_DROP_TIERS = {"droppable", "depth"}  # never give up a starter or core player for a one-week fill
+STREAM_POSITIONS = {"K", "D/ST"}  # spares are always replaceable from waivers (see module docstring)
+MOVES_MATCHUP = 0.02  # win-probability change that counts as moving the matchup (as in lineup close calls)
 
 
 def rank_label(position: str | None, rank) -> str:
@@ -156,6 +174,104 @@ def watch_list(pool: pl.DataFrame, team_id: int, upgrade_ids: set, limit: int) -
             out.append({**p, "reasons": reasons, "ros_label": rank_label(p["position"], p["ros_pos_rank"])})
     out.sort(key=lambda r: (r["ros_pos_rank"] is None, r["ros_pos_rank"] or 0, -(r["xfp_recent"] or 0)))
     return out[:limit]
+
+
+def spare_streamers(audit: list[dict], slot_counts: dict[str, int], keep_ids: set) -> list[dict]:
+    """Extra K / D/ST beyond the starting slots: the lowest-ranked one at the position, unless this
+    week's lineup uses him (he's covering a bye or injury). One row per spare, worst first."""
+    out = []
+    for pos in sorted(STREAM_POSITIONS):
+        have = [p for p in audit if p["position"] == pos and p["lineup_slot"] != "IR"
+                and p["injury_status"] not in LONG_TERM_OUT]
+        extra = len(have) - slot_counts.get(pos, 0)
+        if extra <= 0:
+            continue
+        by_rank = sorted(have, key=lambda p: p["ros_pos_rank"] if p["ros_pos_rank"] is not None else 999)
+        keepers = by_rank[:-extra]
+        for p in reversed(by_rank[-extra:]):
+            if p["player_id"] not in keep_ids:
+                out.append({**p, "kept": keepers[0] if keepers else None})
+    return out
+
+
+def make_room(audit: list[dict], holes: list[dict], slot_counts: dict[str, int], keep_ids: set,
+              upgrade_pairs: list[dict], min_keep: dict[str, int], win: dict,
+              spares: list[dict] | None = None) -> list[dict]:
+    """How to fit the pickup for each of this week's roster holes, and whether it is worth it.
+
+    `audit` is roster_audit(); `holes` are this week's hole fills (best option first); `keep_ids`
+    are players this week's lineup uses (starters and their backups); `win` holds this week's
+    matchup totals (my_mean, my_var, opp_mean, opp_var) and projection-error SD by position (err_sd).
+    Room comes from, in order: an open roster spot, moving an injured-reserve player to an open IR
+    slot, then dropping a spare K / D/ST (`spares`), then the bench player the experts value least
+    (lowest tier, then worst overall). A pickup at K or D/ST is marked a one-week stream.
+    """
+    capacity = sum(n for slot, n in slot_counts.items() if slot != "IR")
+    active = [p for p in audit if p["lineup_slot"] != "IR"]
+    open_spots = capacity - len(active)  # upgrades are one-for-one, so they don't change it
+    open_ir = slot_counts.get("IR", 0) - sum(p["lineup_slot"] == "IR" for p in audit)
+    ir_ready = [p for p in active if p["lineup_slot"] == "BE" and p["injury_status"] == "INJURY_RESERVE"]
+
+    upgrade_drops = {u["drop"]["player_id"] for u in upgrade_pairs}
+    healthy = lambda p: p["injury_status"] not in LONG_TERM_OUT
+    counts: dict[str, int] = {}
+    for p in active:
+        if healthy(p) and p["player_id"] not in upgrade_drops:
+            counts[p["position"]] = counts.get(p["position"], 0) + 1
+    for u in upgrade_pairs:
+        counts[u["add"]["position"]] = counts.get(u["add"]["position"], 0) + 1
+
+    spare_ids = [s["player_id"] for s in spares or [] if s["player_id"] not in upgrade_drops]
+    order = [p for pid in spare_ids for p in active if p["player_id"] == pid] + sorted(
+        (p for p in active if p["lineup_slot"] == "BE" and p["tier"] in HOLE_DROP_TIERS
+         and p["player_id"] not in keep_ids | upgrade_drops | set(spare_ids)),
+        key=lambda p: (TIER_ORDER[p["tier"]], healthy(p), -(p["overall_sort"] or UNRANKED_OVERALL)))
+
+    base = win_probability(win["my_mean"], win["my_var"], win["opp_mean"], win["opp_var"])
+    plans = []
+    for h in holes:
+        add = h["options"][0] if h["options"] else None
+        regular = [p for p in active if p["position"] == h["position"] and healthy(p)]
+        plan = {**h, "add": add, "room": None, "drop": None, "ir_move": None,
+                "win_before": round(base, 3), "win_after": None, "worth_it": False,
+                # A K / D/ST fill is for this week only: drop him once the regular is back.
+                "stream": h["position"] in STREAM_POSITIONS and bool(regular),
+                "regular": regular[0]["player_name"] if regular else None}
+        if add is None:
+            plans.append(plan)
+            continue
+
+        def can_spare(d):
+            if not healthy(d):
+                return True
+            left = counts.get(d["position"], 0) - 1 + (add["position"] == d["position"])
+            return left >= min_keep.get(d["position"], 1)
+
+        if open_spots > 0:
+            open_spots -= 1
+            plan["room"] = "open spot"
+        elif open_ir > 0 and ir_ready:
+            open_ir -= 1
+            plan["room"], plan["ir_move"] = "IR", ir_ready.pop(0)
+        elif (drop := next((d for d in order if can_spare(d)), None)) is not None:
+            order.remove(drop)
+            if healthy(drop):
+                counts[drop["position"]] -= 1
+            plan["room"], plan["drop"] = "drop", {**drop, "spare": drop["player_id"] in spare_ids}
+        if plan["room"] is not None:
+            counts[add["position"]] = counts.get(add["position"], 0) + 1
+
+        proj = add.get("projected_points_week") or 0.0
+        sd = win["err_sd"].get(add["position"], DEFAULT_SD)
+        after = win_probability(win["my_mean"] + proj, win["my_var"] + sd ** 2, win["opp_mean"], win["opp_var"])
+        plan["win_after"] = round(after, 3)
+        # A free spot is always worth filling; a drop is worth it when the player is droppable
+        # anyway, or the pickup moves this week's matchup.
+        plan["worth_it"] = plan["room"] in ("open spot", "IR") or (
+            plan["room"] == "drop" and (plan["drop"]["tier"] == "droppable" or plan["drop"]["player_id"] in spare_ids
+                                        or after - base >= MOVES_MATCHUP))
+        plans.append(plan)
+    return plans
 
 
 def min_keep_from_slots(slots: list[str]) -> dict[str, int]:

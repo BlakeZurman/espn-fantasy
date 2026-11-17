@@ -77,3 +77,102 @@ def test_audit_flags_starter_beaten_by_free_agent():
     audit = {p["player_name"]: p for p in roster_audit(LEAGUE, 12, THRESHOLDS, repl, pos_gap=5)}
     assert audit["Henry"]["tier"] == "droppable" and audit["Henry"]["best_fa"] == "Kincaid"
     assert audit["Gibbs"]["tier"] == "core"
+
+
+# ---------- making room for a one-week hole pickup ----------
+
+from analytics.value import make_room  # noqa: E402
+
+SLOT_COUNTS = {"QB": 1, "RB": 2, "WR": 2, "TE": 1, "RB/WR/TE": 1, "D/ST": 1, "K": 1, "BE": 7, "IR": 1}
+EVEN = {"my_mean": 100.0, "my_var": 400.0, "opp_mean": 100.0, "opp_var": 400.0, "err_sd": {"D/ST": 5.0, "RB": 7.0}}
+
+
+def roster(*rows):
+    """(id, name, position, slot, injury, tier, overall) -> audit rows."""
+    return [{"player_id": i, "player_name": n, "position": pos, "lineup_slot": slot, "injury_status": inj,
+             "tier": t, "overall_sort": ov, "ros_label": f"{pos}?"} for i, n, pos, slot, inj, t, ov in rows]
+
+
+FULL = roster(
+    (1, "QB1", "QB", "QB", "ACTIVE", "core", 40.0), (2, "RB1", "RB", "RB", "ACTIVE", "core", 1.0),
+    (3, "RB2", "RB", "RB", "ACTIVE", "starter", 60.0), (4, "WR1", "WR", "WR", "ACTIVE", "starter", 20.0),
+    (5, "WR2", "WR", "WR", "ACTIVE", "starter", 30.0), (6, "TE1", "TE", "TE", "ACTIVE", "core", 50.0),
+    (7, "FLEX", "WR", "RB/WR/TE", "ACTIVE", "starter", 45.0), (8, "DST", "D/ST", "D/ST", "ACTIVE", "core", 160.0),
+    (9, "K", "K", "K", "ACTIVE", "core", 200.0),
+    (10, "Backup QB", "QB", "BE", "ACTIVE", "core", 55.0), (11, "Bench RB", "RB", "BE", "ACTIVE", "depth", 120.0),
+    (12, "Bench WR a", "WR", "BE", "ACTIVE", "depth", 85.0), (13, "Bench WR b", "WR", "BE", "ACTIVE", "depth", 95.0),
+    (14, "Bench TE", "TE", "BE", "ACTIVE", "depth", 110.0), (15, "Hurt RB", "RB", "BE", "INJURY_RESERVE", "droppable", 220.0),
+    (16, "Bench WR c", "WR", "BE", "ACTIVE", "starter", 70.0),
+    (17, "IR guy", "RB", "IR", "INJURY_RESERVE", "depth", 130.0),
+)
+DST_HOLE = {"week": 11, "position": "D/ST", "have": 0, "need": 1,
+            "options": [{"player_id": 90, "player_name": "Steelers", "position": "D/ST", "projected_points_week": 7.0}]}
+RB_HOLE = {"week": 11, "position": "RB", "have": 1, "need": 2,
+           "options": [{"player_id": 91, "player_name": "Hill", "position": "RB", "projected_points_week": 9.0}]}
+
+
+def test_full_roster_drops_injured_droppable_first_then_worst_overall_depth():
+    plans = make_room(FULL, [DST_HOLE, RB_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)
+    assert [p["drop"]["player_name"] for p in plans] == ["Hurt RB", "Bench RB"]
+    assert all(p["worth_it"] for p in plans)
+    assert plans[1]["win_after"] > plans[1]["win_before"]
+
+
+def test_starters_core_and_needed_players_are_never_dropped():
+    plans = make_room(FULL, [DST_HOLE, RB_HOLE, DST_HOLE, RB_HOLE, DST_HOLE], SLOT_COUNTS,
+                      {11, 14}, [], KEEP, EVEN)
+    dropped = [p["drop"]["player_name"] for p in plans if p["drop"]]
+    # Bench RB / TE are needed this week; Backup QB is core and Bench WR c is starter tier.
+    assert dropped == ["Hurt RB", "Bench WR b", "Bench WR a"]
+    assert plans[-1]["room"] is None and not plans[-1]["worth_it"]
+
+
+def test_open_spot_and_open_ir_come_before_a_drop():
+    short = [p for p in FULL if p["player_name"] != "Bench WR c"]
+    assert make_room(short, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]["room"] == "open spot"
+    no_ir = [p for p in FULL if p["player_name"] != "IR guy"]
+    plan = make_room(no_ir, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]
+    assert plan["room"] == "IR" and plan["ir_move"]["player_name"] == "Hurt RB" and plan["drop"] is None
+
+
+def test_depth_drop_that_barely_moves_a_lopsided_matchup_is_optional():
+    lopsided = {**EVEN, "my_mean": 160.0}
+    rows = [{**p, "tier": "core"} if p["player_name"] == "Hurt RB" else p for p in FULL]  # still a full roster
+    plan = make_room(rows, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, lopsided)[0]
+    assert plan["drop"]["tier"] == "depth" and not plan["worth_it"]
+
+
+# ---------- spare kickers and defenses ----------
+
+from analytics.value import spare_streamers  # noqa: E402
+
+
+def with_steelers(slot):
+    """FULL with a second D/ST (Steelers, D/ST6) in place of Bench WR c; Seattle is DST (D/ST2)."""
+    rows = [{**p, "ros_pos_rank": 2 if p["player_name"] == "DST" else None} for p in FULL
+            if p["player_name"] != "Bench WR c"]
+    steelers = roster((30, "Steelers", "D/ST", slot, "ACTIVE", "starter", 185.0))[0]
+    return rows + [{**steelers, "ros_pos_rank": 6}]
+
+
+def test_week_after_the_bye_the_lower_ranked_dst_is_a_spare():
+    spares = spare_streamers(with_steelers("BE"), SLOT_COUNTS, keep_ids={8})
+    assert [s["player_name"] for s in spares] == ["Steelers"] and spares[0]["kept"]["player_name"] == "DST"
+
+
+def test_streamer_covering_this_weeks_bye_is_not_a_spare():
+    # Seattle on bye: the lineup starts the Steelers, so neither D/ST is offered as a drop.
+    assert spare_streamers(with_steelers("D/ST"), SLOT_COUNTS, keep_ids={30}) == []
+
+
+def test_spare_dst_is_dropped_before_any_depth_player_even_at_starter_tier():
+    rows = with_steelers("BE")
+    spares = spare_streamers(rows, SLOT_COUNTS, keep_ids={8})
+    plan = make_room(rows, [RB_HOLE], SLOT_COUNTS, {8}, [], KEEP, EVEN, spares)[0]
+    assert plan["drop"]["player_name"] == "Steelers" and plan["drop"]["spare"] and plan["worth_it"]
+
+
+def test_dst_bye_pickup_is_a_one_week_stream():
+    plan = make_room(FULL, [DST_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]
+    assert plan["stream"] and plan["regular"] == "DST"
+    assert not make_room(FULL, [RB_HOLE], SLOT_COUNTS, set(), [], KEEP, EVEN)[0]["stream"]

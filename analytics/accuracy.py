@@ -81,3 +81,35 @@ def backtest_blend(player_weeks: pl.DataFrame, usage_weekly: pl.DataFrame,
         out.append({"weight_on_usage": w, "n": sample.height,
                     "mae": round(float((sample["actual_points"] - pred).abs().mean()), 3)})
     return pl.DataFrame(out)
+
+
+def replacement_gap(player_weeks: pl.DataFrame, free_agent_weeks: pl.DataFrame, free_agents: pl.DataFrame,
+                    rosters: pl.DataFrame, min_games: int = 5) -> pl.DataFrame:
+    """Points per game this season: the best player at each position vs the best free agents.
+
+    A small gap means the waiver wire nearly matches the top of the position, so a spare at that
+    position is worth little (2026 weeks 1-10: K 0.1 and D/ST 1.8 points, vs 9-19 for QB/RB/WR/TE).
+    `fa_3rd` is the third-best free agent, a check on picking the best one with hindsight.
+    """
+    fa_pos = free_agents.select("player_id", "position").unique("player_id")
+    weeks = pl.concat([
+        player_weeks.filter(pl.col("week_status") == "played").select("player_id", "position", "week", "actual_points"),
+        free_agent_weeks.filter(pl.col("week_status") == "played").join(fa_pos, on="player_id")
+        .select("player_id", "position", "week", "actual_points"),
+    ]).unique(["player_id", "week"])
+    rostered = set(rosters["player_id"])
+    ppg = (weeks.group_by("player_id", "position")
+           .agg(pl.col("actual_points").mean().alias("ppg"), pl.len().alias("games"))
+           .filter(pl.col("games") >= min_games)
+           .with_columns(pl.col("player_id").is_in(list(rostered)).alias("rostered")))
+    rows = []
+    for pos in sorted(ppg["position"].drop_nulls().unique()):
+        x = ppg.filter(pl.col("position") == pos).sort("ppg", descending=True)
+        fa = x.filter(~pl.col("rostered"))["ppg"]
+        if not x.height or not fa.len():
+            continue
+        top = x["ppg"][0]
+        rows.append({"position": pos, "top_ppg": round(top, 1), "fa_best_ppg": round(fa[0], 1),
+                     "fa_3rd_ppg": round(fa[min(2, fa.len() - 1)], 1), "gap": round(top - fa[0], 1),
+                     "gap_3rd": round(top - fa[min(2, fa.len() - 1)], 1)})
+    return pl.DataFrame(rows)

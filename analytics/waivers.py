@@ -113,6 +113,6 @@ def shortlist(cands: pl.DataFrame, holes: list[dict], top_n: int) -> dict:
         positions = [h["position"]] if h["position"] in known else h["position"].split("/")
         best = (ok.filter(pl.col("position").is_in(positions) & (pl.col("bye_week") != h["week"]))
                 .sort("value", descending=True).head(3))
-        fills.append({**h, "options": best.select("player_name", "position", "nfl_team", "value",
-                                                   "percent_owned").to_dicts()})
+        fills.append({**h, "options": best.select("player_id", "player_name", "position", "nfl_team", "value",
+                                                   "projected_points_week", "percent_owned").to_dicts()})
     return {"by_position": by_position, "hidden": hidden, "hole_fills": fills}

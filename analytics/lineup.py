@@ -165,6 +165,7 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     return {
         "team_id": team_id, "opponent_id": opp_id,
         "my_projected": round(my_mean, 2), "opponent_projected": round(opp_mean, 2),
+        "my_variance": round(my_var, 2), "opponent_variance": round(opp_var, 2),
         "win_probability": round(base_win, 3), "changes": changes,
         "decisions": sorted(decisions, key=lambda d: (not d["needs_attention"], -d["flip_prob"])),
     }

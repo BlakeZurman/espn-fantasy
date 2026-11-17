@@ -75,7 +75,7 @@ same news item twice; it is flagged as a duplicate key and kept.
 
 | File | Contents |
 |---|---|
-| `analysis.json` | Everything the report needs: evidence (projection accuracy, opponent-rank check, usage backtest), lineup review with research cards, roster holes and waiver shortlists, drop monitor |
+| `analysis.json` | Everything the report needs: evidence (projection accuracy, opponent-rank check, usage backtest, replacement gap by position), lineup review with research cards, roster holes and waiver shortlists, how to make room for each hole pickup (`value.make_room`), spare K/D/ST to drop (`value.spares`), drop monitor |
 | `analysis-waiver-candidates.csv` | Every free agent (key `player_id`) with usage, `value`, `gain_over_my_weakest` and hidden-value flags |
 
 `report.py --type lineup|waivers|drops` renders `analysis.json` to `report-<type>.html`

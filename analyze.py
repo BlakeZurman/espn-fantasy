@@ -38,6 +38,25 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     cands = waivers.candidates(data, usage, team_id, a_cfg["low_owned_pct"], avail)
     short = waivers.shortlist(cands, holes, a_cfg["waiver_top_n"])
     val = value.evaluate(data, avail, usage, team_id, a_cfg, lineup.starting_slots(data["roster-slots"]))
+    # Room for this week's hole pickups: never drop a starter or the backup for a questionable one.
+    keep = {d["starter"]["player_id"] for d in review["decisions"]} | {
+        d["alternative"]["player_id"] for d in review["decisions"]
+        if d["alternative"] and d["starter"].get("availability") == "uncertain"}
+    # ...nor a bench player whose drop would open a new hole in the next few weeks (byes, injuries).
+    hole_key = lambda hs: {(h["week"], h["position"], h["have"]) for h in hs}
+    for p in data["rosters"].filter((pl.col("team_id") == team_id) & (pl.col("lineup_slot") == "BE")).iter_rows(named=True):
+        without = data["rosters"].filter(pl.col("player_id") != p["player_id"])
+        if hole_key(waivers.roster_holes(without, data["roster-slots"], team_id, current_week, avail=avail)) - hole_key(holes):
+            keep.add(p["player_id"])
+    slot_counts = dict(zip(data["roster-slots"]["slot"], data["roster-slots"]["count"]))
+    val["spares"] = value.spare_streamers(val["audit"], slot_counts, keep)
+    val["make_room"] = value.make_room(
+        val["audit"], [h for h in short["hole_fills"] if h["week"] == current_week],
+        slot_counts, keep, val["upgrades"],
+        value.min_keep_from_slots(lineup.starting_slots(data["roster-slots"])),
+        {"my_mean": review["my_projected"], "my_var": review["my_variance"],
+         "opp_mean": review["opponent_projected"], "opp_var": review["opponent_variance"],
+         "err_sd": dict(zip(acc["position"], acc["error_sd"]))}, val["spares"])
     teams = {str(r["team_id"]): r["team_name"] for r in data["rosters"].unique("team_id").iter_rows(named=True)}
 
     earlier = [d for d in run_dates(out_dir) if d < run_date]
@@ -71,6 +90,8 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
             "projection_accuracy": acc.to_dicts(),
             "opponent_rank_direction": accuracy.opponent_rank_direction(data["nfl-stats"], rated).to_dicts(),
             "usage_blend_backtest": accuracy.backtest_blend(data["player-weeks"], weekly).to_dicts(),
+            "replacement_gap": accuracy.replacement_gap(data["player-weeks"], data["free-agent-weeks"],
+                                                        data["free-agents"], data["rosters"]).to_dicts(),
         },
         "lineup": review,
         "waivers": {
@@ -103,6 +124,13 @@ def print_summary(r: dict) -> None:
     for h in r["waivers"]["holes"] or [{"week": "-", "position": "none", "options": []}]:
         opts = ", ".join(o["player_name"] for o in h["options"])
         print(f"  week {h['week']} {h['position']}: {opts}")
+    for s in r["value"].get("spares", []):
+        print(f"  drop spare {s['position']} {s['player_name']} ({s['ros_label']})")
+    for m in r["value"].get("make_room", []):
+        how = (f"drop {m['drop']['player_name']} ({m['drop']['ros_label']}, {m['drop']['tier']})" if m["drop"]
+               else f"move {m['ir_move']['player_name']} to IR" if m["ir_move"] else m["room"] or "no safe drop")
+        print(f"  make room for {m['add']['player_name'] if m['add'] else '-'}: {how}; "
+              f"win {m['win_before']:.0%} -> {(m['win_after'] or 0):.0%}{'' if m['worth_it'] else ' (optional)'}")
     v = r["value"]
     print(f"Upgrades (expert ROS ranks from {v['ros_scraped']}):")
     for u in v["upgrades"] or [None]:
