@@ -19,6 +19,12 @@ from analytics.data import INJURY_RISK
 
 ALWAYS_OUT = {"INJURY_RESERVE", "SUSPENSION"}
 
+# Share of players who play when listed on the final injury report. Footballguys: 2025 season
+# Questionable 70.7%, Doubtful 6.9%; 2017-2022 Questionable 71.5%. Used for any uncertain player
+# with that tag, including mid-week, when the tag is often last game's (no better data).
+PLAY_RATE = {"QUESTIONABLE": 0.71, "DOUBTFUL": 0.07}
+INACTIVES_BEFORE_KICKOFF = timedelta(minutes=90)
+
 # Ordered: the first level whose pattern matches a headline wins.
 NEWS_LEVELS = [
     ("trending_down", r"for the remainder of|questionable to return|headed to the locker room|left .* game"),
@@ -123,3 +129,27 @@ def availability_table(data: dict, now: datetime, window_days: int, extra_news: 
 def final_report_due(game_time: datetime | None) -> datetime | None:
     """NFL teams publish final injury designations about two days before kickoff (Friday for Sunday)."""
     return None if game_time is None else (game_time - timedelta(days=2)).replace(hour=16, minute=0)
+
+
+def play_probability(p: dict) -> float:
+    """Chance an uncertain player plays: the final-injury-report rate for his tag.
+
+    News saying he'll play overrides the tag (a judgment call: no published rate). An uncertain
+    player with no tag (news only) counts as a questionable one if the news is trending down.
+    """
+    if p.get("availability") == "out":
+        return 0.0
+    if p.get("availability") != "uncertain" or p.get("news_signal") == "expected_to_play":
+        return 1.0
+    rate = PLAY_RATE.get(p.get("injury_status"))
+    if rate is None:
+        rate = PLAY_RATE["QUESTIONABLE"] if p.get("news_signal") == "trending_down" else 1.0
+    return rate
+
+
+def can_wait(starter_kickoff: datetime | None, backup_kickoff: datetime | None) -> bool:
+    """True if the backup's game is still open when the starter's inactives come out (~90 min
+    before his kickoff), so "start the backup if he's out" can actually be done."""
+    if starter_kickoff is None or backup_kickoff is None:
+        return True
+    return backup_kickoff > starter_kickoff - INACTIVES_BEFORE_KICKOFF

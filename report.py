@@ -331,8 +331,20 @@ def lineup_html(r, **page_opts) -> str:
                             f"drop <b>{e(u['drop']['player_name'])}</b> ({e(u['drop_label'])}). "
                             f'<a href="waivers.html" style="color:{ACCENT};text-decoration:none">Details</a>'))
     for d in lu["decisions"]:
-        s = d["starter"]
-        if s.get("availability") == "uncertain":
+        s, c = d["starter"], d.get("commit")
+        if c and d["alternative"]:
+            a, slot = d["alternative"], e(slot_label(d["slot"]))
+            timing = (f"{e(s['name'])} ({e(s['availability_reason'])}) plays {e(c['starter_kickoff'])}, after "
+                      f"{e(a['name'])}'s {e(c['backup_kickoff'])} game locks, so you can't wait for his status. "
+                      f"Players listed {e(c['tag'])} play about {pct(c['play_prob'])} of the time.")
+            if d["lean"] == a["name"]:
+                todo.append(("act", f"Start <b>{e(a['name'])}</b> over <b>{e(s['name'])}</b> at {slot}: {timing} "
+                                    f"Win chance {pct(c['swap_win'])} vs {pct(c['keep_win'])}."))
+            else:
+                todo.append(("watch", f"Keep <b>{e(s['name'])}</b> at {slot}: {timing} Still the better bet: win "
+                                      f"chance {pct(c['keep_win'])} vs {pct(c['swap_win'])} with {e(a['name'])}. "
+                                      f"If news before {e(c['backup_kickoff'])} says he's out, start {e(a['name'])}."))
+        elif s.get("availability") == "uncertain":
             backup = f" Backup: {e(d['alternative']['name'])}." if d["alternative"] else ""
             todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"))
     body += h2("Do this")

@@ -68,3 +68,59 @@ def test_news_before_last_game_is_ignored():
 ])
 def test_assess(tag, proj, signal, expected):
     assert assess(tag, proj, signal)[0] == expected
+
+
+# ---------- questionable starters whose backup locks first ----------
+
+from analytics.availability import can_wait, play_probability  # noqa: E402
+from analytics.lineup import _decision, win_probability  # noqa: E402
+
+
+def test_play_probability_uses_final_report_rates():
+    assert play_probability({"availability": "uncertain", "injury_status": "QUESTIONABLE"}) == 0.71
+    assert play_probability({"availability": "uncertain", "injury_status": "DOUBTFUL"}) == 0.07
+    assert play_probability({"availability": "uncertain", "injury_status": "QUESTIONABLE",
+                             "news_signal": "expected_to_play"}) == 1.0
+    assert play_probability({"availability": "uncertain", "injury_status": "ACTIVE",
+                             "news_signal": "trending_down"}) == 0.71
+    assert play_probability({"availability": "active", "injury_status": "ACTIVE"}) == 1.0
+    assert play_probability({"availability": "out", "injury_status": "OUT"}) == 0.0
+
+
+def test_can_wait_only_if_backup_is_open_after_inactives():
+    night, early, late = datetime(2026, 11, 22, 20, 20), datetime(2026, 11, 22, 13), datetime(2026, 11, 22, 16, 25)
+    assert not can_wait(night, early)                 # Evans 8:20 PM, Tyson 1 PM: Tyson locks first
+    assert can_wait(early, late)                      # Burden 1 PM, Meyers 4:25 PM: inactives at 11:30 AM
+    assert not can_wait(late, datetime(2026, 11, 22, 14, 30))  # backup kicks off before inactives (2:55 PM)
+    assert can_wait(None, early)
+
+
+def starter_card(name, proj, **kw):
+    return {"player_id": hash(name), "player_name": name, "position": "WR", "projected_points": proj,
+            "on_bye": False, "lineup_slot": "WR", "projection_missing": False, "injury_status": "ACTIVE", "availability": "active",
+            "availability_reason": "", "game_time": None, **kw}
+
+
+def commit_for(p_play, base, out):
+    return {"play_prob": p_play, "keep_win": p_play * base + (1 - p_play) * out, "starter_kickoff": "Sun 8:20 PM",
+            "backup_kickoff": "Sun 1:00 PM", "tag": "questionable"}
+
+
+def test_questionable_night_starter_loses_to_steady_early_backup():
+    evans = starter_card("Evans", 12.1, injury_status="QUESTIONABLE", availability="uncertain",
+                         availability_reason="ESPN tag questionable")
+    tyson = starter_card("Tyson", 11.7)
+    base, out, swap = 0.77, 0.62, 0.765  # out = win chance with nobody in the slot
+    d = _decision("RB/WR/TE", evans, tyson, {"WR": 7.4}, 0.30, base, swap, datetime(2026, 11, 17), commit_for(0.71, base, out))
+    assert d["lean"] == "Tyson" and d["commit"]["swap_win"] == 0.765
+    assert "can't wait" in d["reasons"][0]
+
+
+def test_questionable_star_still_starts_over_a_weak_backup():
+    star = starter_card("Star", 22.0, injury_status="QUESTIONABLE", availability="uncertain",
+                        availability_reason="ESPN tag questionable")
+    scrub = starter_card("Scrub", 6.0)
+    base, out = 0.70, 0.45
+    swap = win_probability(100 - 22 + 6, 400, 95, 400)
+    d = _decision("WR", star, scrub, {"WR": 7.4}, 0.30, base, swap, datetime(2026, 11, 17), commit_for(0.71, base, out))
+    assert d["lean"] == "Star" and any("news before" in r for r in d["reasons"])

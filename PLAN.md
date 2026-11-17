@@ -171,6 +171,25 @@ Built (`analytics/value.py`):
 - `spare_streamers`: any K/D/ST beyond the starting slots that this week's lineup doesn't use
   (the lower-ranked one) is a "Drop" on the Do this page.
 
+### Questionable starters whose backup locks first (2026-11-17)
+Trigger: a review of the app against published expert research. The lineup started a
+questionable player at his full projection with "if he's ruled out, start the backup", which
+can't be done when the backup's game starts before the starter's inactives (week 11: Mike Evans
+Sun 8:20 PM, backup Jordyn Tyson Sun 1:00 PM).
+
+Evidence: Footballguys found 70.7% of players listed Questionable on the final injury report
+played in 2025 (71.5% over 2017-2022), and 6.9% of Doubtful players. Inactives come out about
+90 minutes before kickoff.
+
+Built: `availability.play_probability` (71% questionable, 7% doubtful; news that he'll play
+overrides the tag, a judgment call) and `availability.can_wait` (is the backup's game still open
+when the starter's inactives come out?). When it isn't, `lineup.review` compares the backup's win
+probability with the starter's weighted by his chance to play, and the Do this page says "Start
+the backup" or "Keep the starter" with both win chances. When the backup plays later, the old
+advice stands: start the starter and swap if he's ruled out.
+Not yet known: whether ESPN already lowers projections for questionable players, and how much
+practice reports (full vs limited) change the 71%.
+
 ## Status (2026-10-27): done for now
 Everything above is built, tested (46 tests) and running on schedule.
 
