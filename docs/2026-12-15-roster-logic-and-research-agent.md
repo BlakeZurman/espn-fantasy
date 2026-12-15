@@ -163,7 +163,7 @@ without it.
 
 - `research.py`. It picks up to 6 players per run, most important first: questionable starters,
   then every player a move would add, then the backups named for questionable starters. Each one
-  gets one Claude request (`claude-opus-5-5`, web search, at most 3 searches). The answer is a short
+  gets one Claude request (model set by `[research] model`, web search, at most 3 searches). The answer is a short
   JSON read with an outlook, one line, a summary and an "as of" date, plus the cited links.
 - **Only when something changed.** Results are cached in `state/research.json`. A player is asked
   about again only when his week, injury tag, availability or latest headline changes, or after
@@ -188,6 +188,10 @@ without it.
 - **Dependency:** `anthropic` is in `requirements-research.txt` and installed in its own workflow
   step. espn-api 1.0.1 pins `idna<3.16`, but the SDK needs a newer idna. espn-api was checked to
   work with idna 3.22, so pip's warning about the pin is harmless.
+- **Model, measured 2026-12-15:** the first live run on `claude-opus-5-5` cost $1.32 for 6 players
+  ($0.22 each), three times the estimate, so the default became `claude-haiku-5-5`. Haiku supports the
+  same web-search tool and effort setting (Anthropic docs, checked 2026-12-15) at $0.10/$0.50 per
+  million tokens. Changing the model re-researches every player once.
 - The first cost estimate (about $0.07 per player, before any real run) comes from the fake-client
   test's token counts, not from measurement.
 

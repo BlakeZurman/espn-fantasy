@@ -60,6 +60,7 @@ K = 0
 # suggested pickups, and adds a short, source-linked read to their cards. It never changes the lineup
 # or the moves. Needs the ANTHROPIC_FANTASY_API_KEY secret and costs money, so it is off until the owner turns it on.
 enabled = true
+model = "claude-haiku-5-5"   # also: claude-sonnet-5-5, claude-opus-5-5 (first run, $0.22 a player)
 monthly_budget_usd = 5.0     # stops calling once this month's measured spend would pass this (owner's choice)
 refresh_hours = 12           # re-research a player whose news hasn't changed at most this often
 max_players_per_run = 6

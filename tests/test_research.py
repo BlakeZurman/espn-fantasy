@@ -239,3 +239,20 @@ def test_prompt_names_the_target_week_and_lines_name_the_player(tmp_path):
     out = research.run(analysis(), cfg(max_players_per_run=1), tmp_path, NOW, client)
     assert "NFL week 16" in client.calls[0]["messages"][0]["content"]  # the bye week's moves are for week 16
     assert "Research (Quinshon Judkins, game-time decision)" in research_inline(out[1], "Quinshon Judkins")
+
+
+def test_model_setting_prices_and_cache():
+    usage = {"input_tokens": 50_000, "output_tokens": 2_000, "server_tool_use": {"web_search_requests": 2}}
+    assert research.cost_of(usage, "claude-haiku-5-5") == pytest.approx(0.005 + 0.001 + 0.02)
+    big = {"input_tokens": 150_000, "output_tokens": 0}
+    assert research.cost_of(big, "claude-haiku-5-5") == pytest.approx(0.075)  # over 100k: higher tier
+    assert research.cost_of(usage, "claude-sonnet-5-5") == pytest.approx(0.10 + 0.02 + 0.02)
+
+
+def test_model_change_reresearches_and_unknown_model_is_refused(tmp_path):
+    research.run(analysis(), cfg(), tmp_path, NOW, FakeClient())
+    client = FakeClient()
+    research.run(analysis(), cfg(model="claude-haiku-5-5"), tmp_path, NOW + timedelta(hours=1), client)
+    assert len(client.calls) == 3 and client.calls[0]["model"] == "claude-haiku-5-5"
+    client = FakeClient()
+    assert research.run(analysis(), cfg(model="gpt-9"), tmp_path, NOW, client) == {} and client.calls == []

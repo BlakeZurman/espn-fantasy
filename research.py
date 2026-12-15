@@ -25,9 +25,16 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-opus-5-5"
 # Claude API list prices, checked 2026-12-15 (platform.claude.com/docs/en/about-claude/pricing).
-PRICE_PER_MTOK = {"input": 4.00, "output": 20.00, "cache_write": 5.00, "cache_read": 0.20}
+# Only models listed here can be used, so every call's cost is known. Haiku 5.5 costs more when one
+# request's prompt (input + cache reads/writes) is over 100,000 tokens.
+PRICES = {
+    "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_write": 5.00, "cache_read": 0.20},
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_write": 2.50, "cache_read": 0.10},
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_write": 0.125, "cache_read": 0.01,
+                         "over_100k": {"input": 0.50, "output": 2.50, "cache_write": 0.625, "cache_read": 0.05}},
+}
 PRICE_PER_SEARCH = 0.01  # $10 per 1,000 web searches
 EST_COST_PER_PLAYER = 0.30  # used only to stop *before* a call would pass the budget; first real run averaged $0.22 (2026-12-15)
 
@@ -77,20 +84,25 @@ def targets(r: dict, limit: int) -> list[dict]:
     return list(out.values())[:limit]
 
 
-def signature(t: dict, week: int) -> str:
-    """What would make old research stale: the week and what we know about him."""
-    return f"{week}|{t['why']}|{t['context']}"
+def signature(t: dict, week: int, model: str = DEFAULT_MODEL) -> str:
+    """What would make old research stale: the week, what we know about him, and which model wrote it."""
+    return f"{week}|{model}|{t['why']}|{t['context']}"
 
 
 # ---------- spend ----------
 
-def cost_of(usage) -> float:
+def cost_of(usage, model: str = DEFAULT_MODEL) -> float:
     g = lambda obj, k: (obj.get(k) if isinstance(obj, dict) else getattr(obj, k, None)) or 0
     stu = g(usage, "server_tool_use") or {}
-    return round(g(usage, "input_tokens") * PRICE_PER_MTOK["input"] / 1e6
-                 + g(usage, "output_tokens") * PRICE_PER_MTOK["output"] / 1e6
-                 + g(usage, "cache_creation_input_tokens") * PRICE_PER_MTOK["cache_write"] / 1e6
-                 + g(usage, "cache_read_input_tokens") * PRICE_PER_MTOK["cache_read"] / 1e6
+    prompt = (g(usage, "input_tokens") + g(usage, "cache_creation_input_tokens")
+              + g(usage, "cache_read_input_tokens"))
+    price = PRICES[model]
+    if prompt > 100_000 and "over_100k" in price:
+        price = price["over_100k"]
+    return round(g(usage, "input_tokens") * price["input"] / 1e6
+                 + g(usage, "output_tokens") * price["output"] / 1e6
+                 + g(usage, "cache_creation_input_tokens") * price["cache_write"] / 1e6
+                 + g(usage, "cache_read_input_tokens") * price["cache_read"] / 1e6
                  + g(stu, "web_search_requests") * PRICE_PER_SEARCH, 4)
 
 
@@ -146,7 +158,8 @@ def parse(resp) -> dict:
             "as_of": data.get("as_of"), "sources": links[:4]}
 
 
-def research_player(client, t: dict, now: datetime, max_searches: int, week: int | None = None) -> tuple[dict, float]:
+def research_player(client, t: dict, now: datetime, max_searches: int, week: int | None = None,
+                    model: str = DEFAULT_MODEL) -> tuple[dict, float]:
     """One request (plus resumes if the server pauses a long search turn). Returns (result, cost)."""
     prompt = (f"Today is {now:%A %B %d, %Y}. Player: {t['player_name']} ({t.get('position')}, "
               f"{t.get('nfl_team')}). Why he matters: {t['why']}. What we already know: "
@@ -159,10 +172,10 @@ def research_player(client, t: dict, now: datetime, max_searches: int, week: int
     try:
         for _ in range(3):  # a long search turn can pause; resend it unchanged to resume (capped)
             resp = client.beta.messages.create(
-                model=MODEL, max_tokens=16000, system=SYSTEM, messages=messages, tools=tools,
+                model=model, max_tokens=16000, system=SYSTEM, messages=messages, tools=tools,
                 output_config={"effort": "medium"},
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-            cost += cost_of(getattr(resp, "usage", None) or {})
+            cost += cost_of(getattr(resp, "usage", None) or {}, model)
             if getattr(resp, "stop_reason", None) != "pause_turn":
                 break
             messages.append({"role": "assistant", "content": resp.content})
@@ -186,7 +199,8 @@ def cached(r: dict, state_dir: Path, rc: dict) -> dict:
     for t in targets(r, int(rc.get("max_players_per_run", 6))):
         old = cache.get(str(t["player_id"]))
         if old and old.get("result"):
-            current = old.get("signature") == signature(t, week) and not old.get("failed")
+            current = (old.get("signature") == signature(t, week, rc.get("model", DEFAULT_MODEL))
+                       and not old.get("failed"))
             out[t["player_id"]] = {**old["result"], **({} if current else {"stale": True})}
     print(f"research: offline, {len(out)} cached")
     return out
@@ -202,6 +216,10 @@ def run(r: dict, cfg: dict, state_dir: Path, now: datetime, client=None, offline
     rc = cfg.get("research", {})
     if not (rc.get("enabled") or force):
         print("research: off (config [research] enabled = false)")
+        return {}
+    model = rc.get("model", DEFAULT_MODEL)
+    if model not in PRICES:
+        print(f"research: skipped, unknown model {model!r} (known: {', '.join(PRICES)})")
         return {}
     if offline:
         return cached(r, state_dir, rc)
@@ -223,7 +241,7 @@ def run(r: dict, cfg: dict, state_dir: Path, now: datetime, client=None, offline
 
     out, new_cost, called = {}, 0.0, 0
     for t in targets(r, int(rc.get("max_players_per_run", 6))):
-        key, sig = str(t["player_id"]), signature(t, week)
+        key, sig = str(t["player_id"]), signature(t, week, model)
         old = cache.get(key)
         prior = old.get("result") if old else None  # last good read, if any
         if old and old.get("signature") == sig and now - datetime.fromisoformat(old["researched_at"]) < fresh:
@@ -237,7 +255,7 @@ def run(r: dict, cfg: dict, state_dir: Path, now: datetime, client=None, offline
                 out[t["player_id"]] = {**prior, "stale": True}
             continue
         try:
-            result, cost = research_player(client, t, now, int(rc.get("max_searches_per_player", 3)), week)
+            result, cost = research_player(client, t, now, int(rc.get("max_searches_per_player", 3)), week, model)
         except Exception as exc:  # anything else unexpected: the page shows without research
             result, cost = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 0.0
         new_cost += cost
