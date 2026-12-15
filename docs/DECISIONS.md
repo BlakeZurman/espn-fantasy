@@ -19,6 +19,19 @@ Earlier decisions (2026-10-27 to 2026-11-17) are listed at the end of [PLAN.md](
 - **Effect:** fewer, consistent moves. The 2026-12-15 run goes from "drop Hill for Lemon" to one
   optional depth swap (Samaje Perine in for a 7th WR). Questionable players count at 0.71.
 
+## 2026-12-15: research agent in the pipeline (option A), off until a measured test run
+
+- **Decision:** `research.py` asks Claude (API, web search) about questionable starters, their
+  backups and suggested pickups, and adds a source-linked read to their cards. It is cached per
+  player until his news changes, held to a monthly budget, and `enabled = false` until the owner
+  turns it on.
+- **Why:** the headline rules can't tell "limited Wednesday, full Thursday" from "still in protocol".
+  The owner chose option A because it is automatic and needs no extra upkeep.
+- **Alternatives considered:** a scheduled Claude Code task on the owner's plan (no API bill, but
+  heavier to set up and keep running); research only on request in a session (free, not automatic).
+- **Effect:** reverses "No Claude/LLM at run time" (2026-10-27) for evidence only. Lineup and moves
+  are still plain Python and don't read the research. Costs money once switched on.
+
 ## 2026-12-15: playoff bye and no-opponent weeks
 
 - **Decision:** with no opponent in the first playoff round, the week is a bye and moves aim at

@@ -17,11 +17,12 @@ import os
 import shutil
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html import escape as e
 from pathlib import Path
 
 import report
+import research
 import website
 from extract import ROOT, load_config
 from notify import send
@@ -163,6 +164,12 @@ def main() -> int:
     run("analyze.py", run_date)
     r = json.loads((out_dir / f"{run_date}-analysis.json").read_text(encoding="utf-8"))
 
+    # Evidence only: research never changes the lineup or moves, and any failure leaves it out.
+    try:
+        r["research"] = research.run(r, cfg, STATE, datetime.now(), offline=args.dry_run)
+    except Exception as exc:
+        print(f"research: skipped ({type(exc).__name__}: {exc})")
+        r["research"] = {}
     fa_news = report.fetch_free_agent_news(r, cfg)
     pages = website.build(r, site_dir, fa_news)
     print(f"\nSite: wrote {', '.join(p.name for p in pages)} to {site_dir}")

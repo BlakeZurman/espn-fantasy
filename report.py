@@ -206,7 +206,45 @@ def stat_rows(c) -> str:
                    f'<td style="padding:3px 0;font-size:12px;text-align:right;color:{INK}">{v}</td></tr>' for k, v in lines)
 
 
-def player_column(c, chosen: bool) -> str:
+def found(res: dict | None, pid):
+    """Research for one player, whichever way the ids were keyed (int in memory, str after JSON)."""
+    if not res or pid is None:
+        return None
+    hit = res.get(pid) or res.get(str(pid))
+    return hit if hit and hit.get("ok") else None
+
+
+def source_links(x) -> str:
+    return " ".join(f'<a href="{e(s["url"])}" style="color:{ACCENT};text-decoration:none">[{i}]</a>'
+                    for i, s in enumerate([s for s in x.get("sources") or []
+                                           if str(s.get("url", "")).startswith(("https://", "http://"))], 1))
+
+
+def research_when(x) -> str:
+    when = f"news as of {x['as_of']}" if x.get("as_of") else "no dated news found"
+    return when + ("; situation changed since, so this may be out of date" if x.get("stale") else "")
+
+
+def research_inline(x) -> str:
+    """One line for a 'Do this' item: the read and its sources. Empty when there is no research."""
+    if not x:
+        return ""
+    return (f'<br><span style="font-size:13px;color:{MUTED}">Research ({e(x["outlook"])}): {e(x["one_line"])} '
+            f'({e(research_when(x))}) {source_links(x)}</span>')
+
+
+def research_block(x) -> str:
+    """Box on a player card: outlook, read, summary, sources. Text from the web, so all of it is escaped."""
+    if not x:
+        return ""
+    return (f'<div style="margin-top:8px;padding:8px;border-radius:8px;background:{CARD};font-size:12px;line-height:1.4">'
+            f'<div style="font-weight:600;color:{INK}">Research: {e(x["outlook"])}</div>'
+            f'<div style="color:{INK}">{e(x["one_line"])}</div>'
+            + (f'<div style="color:{MUTED};margin-top:4px">{e(x["summary"])}</div>' if x.get("summary") else "")
+            + f'<div style="color:{FAINT};margin-top:4px">{e(research_when(x))} {source_links(x)}</div></div>')
+
+
+def player_column(c, chosen: bool, res: dict | None = None) -> str:
     """One side of a decision: tinted green with a Start pill when it's the better choice now."""
     if not c:
         return p("No eligible bench player.", MUTED, 13)
@@ -230,10 +268,10 @@ def player_column(c, chosen: bool) -> str:
             f'<div style="margin:10px 0 2px;font-size:26px;font-weight:700;letter-spacing:-0.5px;color:{INK}">'
             f'{num(c.get("projected"))}<span style="font-size:12px;font-weight:400;color:{FAINT}"> proj &plusmn;{num(c.get("espn_typical_miss"))}</span></div>'
             f'<table role="presentation" style="width:100%;border-collapse:collapse;margin-top:6px">{stat_rows(c)}</table>'
-            f'{news}</div>')
+            f'{news}{research_block(found(res, c.get("player_id")))}</div>')
 
 
-def decision_card(d) -> str:
+def decision_card(d, res: dict | None = None) -> str:
     s, a = d["starter"], d["alternative"]
     lean_alt = a is not None and d["lean"] == a["name"]
     kind, note = slot_status(d, set())
@@ -244,8 +282,8 @@ def decision_card(d) -> str:
                f'&#10003; Start {e(d["lean"])}</div>')
     why = "".join(p(e(x[0].upper() + x[1:]), MUTED, 13, margin="0 0 2px") for x in d["reasons"])
     cols = (f'<table role="presentation" style="width:100%;border-collapse:separate;border-spacing:0;margin-top:12px"><tr>'
-            f'<td style="width:50%;vertical-align:top;padding-right:5px">{player_column(s, not lean_alt)}</td>'
-            f'<td style="width:50%;vertical-align:top;padding-left:5px">{player_column(a, lean_alt)}</td></tr></table>')
+            f'<td style="width:50%;vertical-align:top;padding-right:5px">{player_column(s, not lean_alt, res)}</td>'
+            f'<td style="width:50%;vertical-align:top;padding-left:5px">{player_column(a, lean_alt, res)}</td></tr></table>')
     return (f'<div style="border:1px solid {LINE};border-radius:16px;padding:14px 14px 12px;margin:0 0 14px;background:{CARD}">'
             f'{header}{verdict}{why}{cols}</div>')
 
@@ -338,6 +376,7 @@ def lineup_html(r, **page_opts) -> str:
                 f'<div style="text-align:center;margin-top:8px">{pill(f"{pct(win)} chance to win", win_kind)}</div>')
 
     v = r.get("value", {})
+    res = r.get("research") or {}
     moves = v.get("moves", [])
     dropped = {m["drop"]["player_name"] for m in moves if m.get("drop")}
     todo = []
@@ -352,8 +391,9 @@ def lineup_html(r, **page_opts) -> str:
         for s in ch["start"]:
             todo.append(("act", f"Start <b>{e(s['name'])}</b> at {e(slot_label(s['slot']))} &middot; {num(s['projected'])} proj"))
     for m in moves:
-        todo.append(make_room_todo(m) if m["kind"] == "hole" else upgrade_todo(m) if m["kind"] == "upgrade"
-                    else balance_todo(m))
+        kind, text = (make_room_todo(m) if m["kind"] == "hole" else upgrade_todo(m) if m["kind"] == "upgrade"
+                      else balance_todo(m))
+        todo.append((kind, text + research_inline(found(res, (m.get("add") or {}).get("player_id")))))
     if plays:
         for d in lu["decisions"]:
             s, c = d["starter"], d.get("commit")
@@ -373,12 +413,14 @@ def lineup_html(r, **page_opts) -> str:
                                           f"If news before {e(c['backup_kickoff'])} says he's out, start {e(a['name'])}."))
             elif s.get("availability") == "uncertain":
                 backup = f" Backup: {e(d['alternative']['name'])}." if d["alternative"] else ""
-                todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"))
+                todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"
+                                      + research_inline(found(res, s.get("player_id")))))
     else:
         hurt = [d["starter"] for d in lu["decisions"] if d["starter"].get("availability") == "uncertain"]
         if hurt:
             todo.append(("watch", "Injuries to follow before week " + str(ph.get("target_week", "")) + ": "
-                         + "; ".join(f"<b>{e(h['name'])}</b> ({e(h['availability_reason'])})" for h in hurt) + "."))
+                         + "; ".join(f"<b>{e(h['name'])}</b> ({e(h['availability_reason'])})" for h in hurt) + "."
+                         + "".join(research_inline(found(res, h.get("player_id"))) for h in hurt)))
     body += h2("Do this")
     body += (f'<table role="presentation" style="width:100%;border-collapse:collapse">{"".join(todo_row(k, t) for k, t in todo)}</table>'
              if todo else p(f"{dot('good')}&nbsp; Nothing to change. Your lineup matches the projections.", INK))
@@ -386,7 +428,7 @@ def lineup_html(r, **page_opts) -> str:
     attention = [d for d in lu["decisions"] if d["needs_attention"] and d["alternative"] and plays]
     if attention:
         body += h2("Worth a closer look")
-        body += "".join(decision_card(d) for d in attention)
+        body += "".join(decision_card(d, res) for d in attention)
 
     notes = [n for d in lu["decisions"] if d not in attention and plays for n in d.get("notes", [])]
     if notes:
@@ -426,7 +468,7 @@ def overall(player) -> str:
     return f"#{round(ecr)}" if ecr is not None and ecr < 999 else "-"
 
 
-def upgrade_card(u, extra) -> str:
+def upgrade_card(u, extra, res: dict | None = None) -> str:
     """Add/drop pair: the add in green, the drop in red, then the evidence."""
     a, d = u["add"], u["drop"]
     news = extra.get(a["player_id"], {})
@@ -456,6 +498,7 @@ def upgrade_card(u, extra) -> str:
                   STATUS["act"][0], 13, 600, "4px 0 2px")
     if news.get("latest_news"):
         body += p(e(news["latest_news"]), MUTED, 12, margin="6px 0 0")
+    body += research_block(found(res, a["player_id"]))
     return (f'<div style="border:1px solid {LINE};border-radius:16px;padding:12px;margin:0 0 14px;background:{CARD}">'
             f'{body}</div>')
 
@@ -470,11 +513,12 @@ def waivers_html(r, extra, **page_opts) -> str:
 
     body += h2("Upgrades")
     if v["upgrades"]:
-        body += "".join(upgrade_card(u, extra) for u in v["upgrades"])
+        body += "".join(upgrade_card(u, extra, r.get("research")) for u in v["upgrades"])
     else:
         body += p(f"{dot('good')}&nbsp; No free agent beats a player you can safely drop right now.", INK)
     for m in [m for m in v.get("moves", []) if m["kind"] == "balance"]:
         kind, text = balance_todo(m)
+        text += research_inline(found(r.get("research"), m["add"]["player_id"]))
         body += box(p(f"{dot(kind)}&nbsp; {text}", INK, 14, margin="0"))
 
     if v.get("depth"):

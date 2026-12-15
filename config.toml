@@ -54,3 +54,13 @@ WR = 1
 TE = 0
 K = 0
 "D/ST" = 0
+
+[research]
+# Research agent (research.py): reads the latest news for questionable starters, their backups and
+# suggested pickups, and adds a short, source-linked read to their cards. It never changes the lineup
+# or the moves. Needs the ANTHROPIC_FANTASY_API_KEY secret and costs money, so it is off until the owner turns it on.
+enabled = false
+monthly_budget_usd = 5.0     # stops calling once this month's measured spend would pass this (owner's choice)
+refresh_hours = 12           # re-research a player whose news hasn't changed at most this often
+max_players_per_run = 6
+max_searches_per_player = 3

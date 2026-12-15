@@ -1,7 +1,8 @@
 # Plan: fix how the app recommends roster moves, test it, and add a research agent
 
-Date: 2026-12-15. Status: **sections 2-4 approved and built 2026-12-15** (not committed). Section 5
-(research agent) waits for the owner's choice of option.
+Date: 2026-12-15. Status: **sections 2-4 approved and built 2026-12-15** (commit e9f33b2).
+**Section 5: option A chosen and built 2026-12-15, switched off** until the owner adds the API key,
+sets the spend limit and approves a measured test run (see "Option A as built" in section 5).
 
 Changes from this plan during the build:
 - Depth target is **1** reliable backup at RB (not 2): the measured miss rates show one backup
@@ -157,6 +158,38 @@ This reverses the 2026-10-27 decision "No Claude/LLM at run time". Options:
 Rules for any option: it only **adds evidence and a one-line read** to a card. It never changes
 the lineup or the moves by itself. Every claim links its source. If it fails, the page shows
 without it.
+
+### Option A as built (2026-12-15)
+
+- `research.py`. It picks up to 6 players per run, most important first: questionable starters,
+  then every player a move would add, then the backups named for questionable starters. Each one
+  gets one Claude request (`claude-opus-5-5`, web search, at most 3 searches). The answer is a short
+  JSON read with an outlook, one line, a summary and an "as of" date, plus the cited links.
+- **Only when something changed.** Results are cached in `state/research.json`. A player is asked
+  about again only when his week, injury tag, availability or latest headline changes, or after
+  `refresh_hours` (12). So the hourly refreshes cost nothing while the news is quiet.
+- **Spend guard.** The cost of every response is worked out from its real token and search counts
+  at list prices ($4/$20 per million input/output tokens, $10 per 1,000 searches, checked
+  2026-12-15) and added up per month in `state/research-spend.json`. A call is skipped when it could
+  take the month past `monthly_budget_usd` (5.0, the owner's to change). Old results are then shown
+  marked as possibly out of date. The spend limit in the Anthropic console is the hard backstop.
+- **Off by default.** `[research] enabled = false`. With no `ANTHROPIC_API_KEY`, a dry run (which
+  only reads the cache) or any error, the pages build without research.
+- **Display.** Decision cards and waiver cards get a "Research" box. "Do this" lines get one extra
+  line with numbered source links. All web text is HTML-escaped, and only http(s) links are kept.
+- **Measured test run:** `python research.py 2026-12-15 --players 1` researches one player, even
+  with the switch off, and prints the cost. It spends real money, so it needs the key and the
+  owner's OK. Its spend is recorded in the local `state/` only; the GitHub runs keep their own
+  count, so the console spend limit is the one that covers both.
+- **Failures** (no readable answer, no source to link, a refusal, an unfinished search, an API
+  error) are remembered like results. The player is not asked about again until his news changes
+  or `refresh_hours` pass, and his last good read, if any, shows marked as possibly out of date.
+  A read with no source link is never shown.
+- **Dependency:** `anthropic` is in `requirements-research.txt` and installed in its own workflow
+  step. espn-api 1.0.1 pins `idna<3.16`, but the SDK needs a newer idna. espn-api was checked to
+  work with idna 3.22, so pip's warning about the pin is harmless.
+- The first cost estimate (about $0.07 per player, before any real run) comes from the fake-client
+  test's token counts, not from measurement.
 
 ## 6. Code-review findings on the current logic
 

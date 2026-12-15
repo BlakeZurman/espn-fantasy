@@ -40,6 +40,9 @@ jobs:
           cache: pip
 
       - run: pip install -r requirements.txt
+      # The research agent's Claude SDK, installed on its own: espn-api pins an older idna than the
+      # SDK needs. pip warns about the pin, but espn-api works with the newer idna (checked 2026-12-15).
+      - run: pip install -r requirements-research.txt
 
       # Roster snapshots (drop monitor) and drops already emailed carry over between runs.
       - uses: actions/cache/restore@v4
@@ -64,6 +67,8 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           REPORT_TO: ${{ secrets.REPORT_TO }}
+          # The research agent's key; the SDK reads it as ANTHROPIC_API_KEY.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_FANTASY_API_KEY }}
 
       - name: Publish site
         # SITE_TOKEN: fine-grained token with Contents read/write on the site repo only.

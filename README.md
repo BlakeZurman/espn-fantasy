@@ -50,6 +50,20 @@ Secrets in this repo (Settings > Secrets and variables > Actions):
 
 Without `SITE_TOKEN` the runs still work; pages are saved as run artifacts instead of published.
 
+**Research agent (optional, off by default, costs money).** `research.py` adds a short,
+source-linked news read to the cards of questionable starters, their backups and suggested pickups.
+It never changes the lineup or the moves. To turn it on:
+1. Create an API key at console.anthropic.com (billed separately from a Claude subscription) and set
+   a **monthly spend limit** there.
+2. Add it as the repo secret `ANTHROPIC_FANTASY_API_KEY` (the workflow passes it to the code as
+   `ANTHROPIC_API_KEY`).
+3. Measure the cost on one player locally: set `ANTHROPIC_API_KEY`, then run
+   `python research.py <date> --players 1` (uses `output/<date>-analysis.json`; install
+   `requirements-research.txt` first).
+4. Set `[research] enabled = true` and `monthly_budget_usd` in `config.toml`, then commit and push.
+Each player is re-researched only when his news changes or after 12 hours. Spend is tracked in
+`state/research-spend.json`, and the agent stops for the month at the budget.
+
 Scheduler secrets (used by `.github/workflows/deploy-scheduler.yml`, which deploys `scheduler/`
 whenever it changes; the schedule lives in `scheduler/worker.mjs`, checked by `scheduler/test.mjs`):
 - `SCHEDULER_GITHUB_TOKEN`: fine-grained token, repository access **only** `BlakeZurman/espn-fantasy`,
