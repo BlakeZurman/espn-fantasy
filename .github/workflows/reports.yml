@@ -32,9 +32,9 @@ jobs:
       TZ: America/New_York
       SITE_TOKEN: ${{ secrets.SITE_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -45,7 +45,7 @@ jobs:
       - run: pip install -r requirements-research.txt
 
       # Roster snapshots (drop monitor) and drops already emailed carry over between runs.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: state
           key: state-${{ github.run_id }}
@@ -82,7 +82,7 @@ jobs:
           # Single-commit history: the site repo only ever holds the latest pages.
           git push -q --force "https://x-access-token:${SITE_TOKEN}@github.com/${SITE_REPO}.git" main
 
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: always()
         with:
           path: state
@@ -96,7 +96,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: reports-${{ github.run_id }}
