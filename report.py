@@ -225,11 +225,12 @@ def research_when(x) -> str:
     return when + ("; situation changed since, so this may be out of date" if x.get("stale") else "")
 
 
-def research_inline(x) -> str:
-    """One line for a 'Do this' item: the read and its sources. Empty when there is no research."""
+def research_inline(x, name: str | None = None) -> str:
+    """One line for a 'Do this' item: whose read, the read and its sources. Empty when there is no research."""
     if not x:
         return ""
-    return (f'<br><span style="font-size:13px;color:{MUTED}">Research ({e(x["outlook"])}): {e(x["one_line"])} '
+    who = f"{e(name)}, " if name else ""
+    return (f'<br><span style="font-size:13px;color:{MUTED}">Research ({who}{e(x["outlook"])}): {e(x["one_line"])} '
             f'({e(research_when(x))}) {source_links(x)}</span>')
 
 
@@ -393,7 +394,7 @@ def lineup_html(r, **page_opts) -> str:
     for m in moves:
         kind, text = (make_room_todo(m) if m["kind"] == "hole" else upgrade_todo(m) if m["kind"] == "upgrade"
                       else balance_todo(m))
-        todo.append((kind, text + research_inline(found(res, (m.get("add") or {}).get("player_id")))))
+        todo.append((kind, text + research_inline(found(res, (m.get("add") or {}).get("player_id")), (m.get("add") or {}).get("player_name"))))
     if plays:
         for d in lu["decisions"]:
             s, c = d["starter"], d.get("commit")
@@ -414,13 +415,13 @@ def lineup_html(r, **page_opts) -> str:
             elif s.get("availability") == "uncertain":
                 backup = f" Backup: {e(d['alternative']['name'])}." if d["alternative"] else ""
                 todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"
-                                      + research_inline(found(res, s.get("player_id")))))
+                                      + research_inline(found(res, s.get("player_id")), s["name"])))
     else:
         hurt = [d["starter"] for d in lu["decisions"] if d["starter"].get("availability") == "uncertain"]
         if hurt:
             todo.append(("watch", "Injuries to follow before week " + str(ph.get("target_week", "")) + ": "
                          + "; ".join(f"<b>{e(h['name'])}</b> ({e(h['availability_reason'])})" for h in hurt) + "."
-                         + "".join(research_inline(found(res, h.get("player_id"))) for h in hurt)))
+                         + "".join(research_inline(found(res, h.get("player_id")), h["name"]) for h in hurt)))
     body += h2("Do this")
     body += (f'<table role="presentation" style="width:100%;border-collapse:collapse">{"".join(todo_row(k, t) for k, t in todo)}</table>'
              if todo else p(f"{dot('good')}&nbsp; Nothing to change. Your lineup matches the projections.", INK))
@@ -518,7 +519,7 @@ def waivers_html(r, extra, **page_opts) -> str:
         body += p(f"{dot('good')}&nbsp; No free agent beats a player you can safely drop right now.", INK)
     for m in [m for m in v.get("moves", []) if m["kind"] == "balance"]:
         kind, text = balance_todo(m)
-        text += research_inline(found(r.get("research"), m["add"]["player_id"]))
+        text += research_inline(found(r.get("research"), m["add"]["player_id"]), m["add"]["player_name"])
         body += box(p(f"{dot(kind)}&nbsp; {text}", INK, 14, margin="0"))
 
     if v.get("depth"):

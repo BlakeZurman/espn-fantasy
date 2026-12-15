@@ -232,3 +232,10 @@ def test_new_headline_on_a_pickup_triggers_research(tmp_path):
     client = FakeClient()
     research.run(changed, cfg(), tmp_path, NOW + timedelta(hours=1), client)
     assert [c["messages"][0]["content"].count("Samaje Perine") for c in client.calls] == [1]
+
+
+def test_prompt_names_the_target_week_and_lines_name_the_player(tmp_path):
+    client = FakeClient()
+    out = research.run(analysis(), cfg(max_players_per_run=1), tmp_path, NOW, client)
+    assert "NFL week 16" in client.calls[0]["messages"][0]["content"]  # the bye week's moves are for week 16
+    assert "Research (Quinshon Judkins, game-time decision)" in research_inline(out[1], "Quinshon Judkins")

@@ -29,7 +29,7 @@ MODEL = "claude-opus-5-5"
 # Claude API list prices, checked 2026-12-15 (platform.claude.com/docs/en/about-claude/pricing).
 PRICE_PER_MTOK = {"input": 4.00, "output": 20.00, "cache_write": 5.00, "cache_read": 0.20}
 PRICE_PER_SEARCH = 0.01  # $10 per 1,000 web searches
-EST_COST_PER_PLAYER = 0.10  # conservative guess used only to stop *before* a call would pass the budget
+EST_COST_PER_PLAYER = 0.30  # used only to stop *before* a call would pass the budget; first real run averaged $0.22 (2026-12-15)
 
 OUTLOOKS = ["likely plays", "game-time decision", "likely out", "role change", "no news", "unclear"]
 SYSTEM = """You research one NFL player for a fantasy football manager's lineup and waiver decisions.
@@ -146,11 +146,12 @@ def parse(resp) -> dict:
             "as_of": data.get("as_of"), "sources": links[:4]}
 
 
-def research_player(client, t: dict, now: datetime, max_searches: int) -> tuple[dict, float]:
+def research_player(client, t: dict, now: datetime, max_searches: int, week: int | None = None) -> tuple[dict, float]:
     """One request (plus resumes if the server pauses a long search turn). Returns (result, cost)."""
     prompt = (f"Today is {now:%A %B %d, %Y}. Player: {t['player_name']} ({t.get('position')}, "
               f"{t.get('nfl_team')}). Why he matters: {t['why']}. What we already know: "
-              f"{t['context'] or 'nothing beyond his ESPN status'}.")
+              f"{t['context'] or 'nothing beyond his ESPN status'}."
+              + (f" The decision is for NFL week {week}: judge his outlook for that week's game." if week else ""))
     messages = [{"role": "user", "content": prompt}]
     tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": max_searches}]
     cost = 0.0
@@ -236,7 +237,7 @@ def run(r: dict, cfg: dict, state_dir: Path, now: datetime, client=None, offline
                 out[t["player_id"]] = {**prior, "stale": True}
             continue
         try:
-            result, cost = research_player(client, t, now, int(rc.get("max_searches_per_player", 3)))
+            result, cost = research_player(client, t, now, int(rc.get("max_searches_per_player", 3)), week)
         except Exception as exc:  # anything else unexpected: the page shows without research
             result, cost = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 0.0
         new_cost += cost
