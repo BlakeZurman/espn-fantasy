@@ -112,15 +112,19 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     sd = lambda p: vol.get(p["player_id"], err_sd.get(p["position"], DEFAULT_SD))
 
     opp_id = players[0]["fantasy_opponent_id"] if players else None
-    opp = [p for p in team_players(data, opp_id, now) if p["is_starter"]] if opp_id else []
-    my_mean = sum(by_id[pid]["projected_points"] or 0 for pid in best)
+    if opp_id is not None and opp_id != opp_id:  # NaN from a missing value
+        opp_id = None
+    has_opp = opp_id is not None
+    opp = [p for p in team_players(data, opp_id, now) if p["is_starter"]] if has_opp else []
+    # Unavailable starters count as 0.
+    points = lambda p: (p["projected_points"] or 0) if available(p) else 0
+    my_mean = sum(points(by_id[pid]) for pid in best)
     my_var = sum(sd(by_id[pid]) ** 2 for pid in best)
     opp_mean = sum(p["projected_points"] or 0 for p in opp)
     opp_var = sum(sd(p) ** 2 for p in opp)
-    base_win = win_probability(my_mean, my_var, opp_mean, opp_var)
-
-    # Unavailable starters count as 0.
-    points = lambda p: (p["projected_points"] or 0) if available(p) else 0
+    # No opponent (playoff bye, eliminated): there's no matchup to win, so decisions compare
+    # projected points instead of win probability (see _decision).
+    base_win = win_probability(my_mean, my_var, opp_mean, opp_var) if has_opp else None
     changes = {
         "start": [{"name": by_id[pid]["player_name"], "slot": slot, "projected": by_id[pid]["projected_points"]}
                   for pid, slot in best.items() if not by_id[pid]["is_starter"] and available(by_id[pid])],
@@ -143,15 +147,34 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
             pairs[target] = alt
             used.add(target)
 
+    # Each uncertain starter gets his own backup, a healthy one if any is free: two questionable
+    # RBs can't share one bench RB, and a questionable backup is no backup.
+    taken = {a["player_id"] for a in pairs.values()}
+    for pid, slot in sorted(best.items(), key=lambda t: -(by_id[t[0]]["projected_points"] or 0)):
+        if by_id[pid].get("availability") != "uncertain" or by_id[pid]["locked"]:
+            continue
+        alt = pairs.get(pid)
+        if alt is not None and alt.get("availability") != "uncertain":
+            continue
+        free = [p for p in bench if slot in p["eligible_slots"] and p["player_id"] not in taken
+                and p.get("availability") != "uncertain"]
+        if free:
+            if alt is not None:
+                taken.discard(alt["player_id"])
+            pairs[pid] = free[0]
+            taken.add(free[0]["player_id"])
+        elif alt is None:
+            spare = next((p for p in bench if slot in p["eligible_slots"] and p["player_id"] not in taken), None)
+            if spare:
+                pairs[pid] = spare
+                taken.add(spare["player_id"])
+
     extras = _extras(data)
     decisions = []
     for pid, slot in best.items():
         starter, alt = by_id[pid], pairs.get(pid)
-        if alt is None and starter.get("availability") == "uncertain":
-            # Backup plan for a questionable starter, even if he isn't the weakest starter.
-            alt = next((p for p in bench if slot in p["eligible_slots"]), None)
         swap_win = None
-        if alt:
+        if alt and has_opp:
             swap_win = win_probability(
                 my_mean - (starter["projected_points"] or 0) + (alt["projected_points"] or 0),
                 my_var - sd(starter) ** 2 + sd(alt) ** 2, opp_mean, opp_var)
@@ -159,9 +182,13 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
         if alt and starter.get("availability") == "uncertain" and not can_wait(starter["game_time"], alt["game_time"]):
             # The backup locks before the starter's inactives: choose now, on the chance he plays.
             p_play = play_probability(starter)
-            out_win = win_probability(my_mean - (starter["projected_points"] or 0), my_var - sd(starter) ** 2,
-                                      opp_mean, opp_var)
-            commit = {"play_prob": p_play, "keep_win": p_play * base_win + (1 - p_play) * out_win,
+            if has_opp:
+                out_win = win_probability(my_mean - (starter["projected_points"] or 0), my_var - sd(starter) ** 2,
+                                          opp_mean, opp_var)
+                keep = p_play * base_win + (1 - p_play) * out_win
+            else:
+                keep, swap_win = None, None
+            commit = {"play_prob": p_play, "keep_win": keep,
                       "starter_kickoff": kickoff_text(starter["game_time"]),
                       "backup_kickoff": kickoff_text(alt["game_time"]),
                       "tag": (starter["injury_status"] if starter["injury_status"] in ("QUESTIONABLE", "DOUBTFUL")
@@ -175,9 +202,9 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
 
     return {
         "team_id": team_id, "opponent_id": opp_id,
-        "my_projected": round(my_mean, 2), "opponent_projected": round(opp_mean, 2),
-        "my_variance": round(my_var, 2), "opponent_variance": round(opp_var, 2),
-        "win_probability": round(base_win, 3), "changes": changes,
+        "my_projected": round(my_mean, 2), "opponent_projected": round(opp_mean, 2) if has_opp else None,
+        "my_variance": round(my_var, 2), "opponent_variance": round(opp_var, 2) if has_opp else None,
+        "win_probability": None if base_win is None else round(base_win, 3), "changes": changes,
         "decisions": sorted(decisions, key=lambda d: (not d["needs_attention"], -d["flip_prob"])),
     }
 
@@ -223,6 +250,9 @@ def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win, now, c
             reasons.append(f"starting {alt['player_name']} raises your win probability "
                            f"{base_win:.0%} -> {swap_win:.0%} (volatility vs your matchup outweighs "
                            f"the {sp - ap:.1f}-point projection gap)")
+        elif flip >= close_call and base_win is None:
+            reasons.append(f"keep the higher projection ({sp - ap:.1f} points more); no matchup this week to "
+                           f"weigh volatility against")
         elif flip >= close_call:
             reasons.append(f"keep the higher projection: win probability {base_win:.0%} vs "
                            f"{swap_win:.0%} with {alt['player_name']}")
@@ -237,7 +267,14 @@ def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win, now, c
         timing = (f"{s} plays {commit['starter_kickoff']}, after {a}'s {commit['backup_kickoff']} game locks, "
                   f"so you can't wait for his inactive status")
         odds = f"players listed {commit['tag']} play about {commit['play_prob']:.0%} of the time"
-        if swap_win > commit["keep_win"] + 0.005:
+        if base_win is None:
+            # No matchup: compare expected points (his projection times his chance to play).
+            keep_pts = commit["play_prob"] * sp
+            lean = a if ap > keep_pts + 0.05 else s
+            reasons = [f"{timing}; {odds}",
+                       f"expected points: {s} {keep_pts:.1f} ({sp:.1f} x {commit['play_prob']:.0%}) vs {a} {ap:.1f}"]
+            commit = {**commit, "keep_pts": round(keep_pts, 2), "swap_pts": round(ap, 2)}
+        elif swap_win > commit["keep_win"] + 0.005:
             lean = a
             reasons = [f"{timing}; {odds}",
                        f"starting {a} gives a {swap_win:.0%} chance to win vs {commit['keep_win']:.0%} with {s}"]
@@ -246,11 +283,12 @@ def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win, now, c
             reasons = [f"{timing}; {odds}",
                        f"still start {s}: {commit['keep_win']:.0%} chance to win vs {swap_win:.0%} with {a}",
                        f"if news before {commit['backup_kickoff']} says he's out, start {a}"]
-        commit = {**commit, "keep_win": round(commit["keep_win"], 3), "swap_win": round(swap_win, 3)}
+        if base_win is not None:
+            commit = {**commit, "keep_win": round(commit["keep_win"], 3), "swap_win": round(swap_win, 3)}
 
     return {
         "slot": slot, "needs_attention": bool(flags), "flags": flags, "notes": notes, "flip_prob": round(flip, 3),
-        "win_prob_keep": round(base_win, 3), "win_prob_swap": None if swap_win is None else round(swap_win, 3),
+        "win_prob_keep": None if base_win is None else round(base_win, 3), "win_prob_swap": None if swap_win is None else round(swap_win, 3),
         "starter": {"player_id": starter["player_id"]},
         "alternative": {"player_id": alt["player_id"]} if alt else None,
         "lean": lean, "reasons": reasons, "commit": commit,

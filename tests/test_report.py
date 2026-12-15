@@ -23,7 +23,8 @@ def result():
 
 def test_lineup_report_has_actions_and_lineup(result):
     html = lineup_html(result)
-    assert "<script" not in html and "Do this" in html and "Starting lineup" in html
+    heading = "Starting lineup" if result["lineup"]["win_probability"] is not None else "Your lineup (no game this week)"
+    assert "<script" not in html and "Do this" in html and heading in html
     for d in result["lineup"]["decisions"]:
         assert d["starter"]["name"].replace("'", "&#x27;") in html
 
@@ -31,7 +32,7 @@ def test_lineup_report_has_actions_and_lineup(result):
 def test_starting_lineup_follows_espn_order(result):
     import re
     html = lineup_html(result)
-    table = html.split("Starting lineup", 1)[1].split("Data pulled", 1)[0]
+    table = re.split(r"Starting lineup|Your lineup \(no game this week\)", html, maxsplit=1)[1].split("Data pulled", 1)[0]
     rows = re.findall(r"<tr>(.*?)</tr>", table)[1:]  # skip the header row
     first_cells = [re.sub(r"<[^>]+>|&nbsp;", "", re.search(r"<td[^>]*>(.*?)</td>", row).group(1)).strip()
                    for row in rows]
@@ -70,7 +71,8 @@ def test_waivers_report_shows_upgrades_and_roster(result):
     for u in result["value"]["upgrades"]:
         assert u["add"]["player_name"].replace("'", "&#x27;") in html
     if not result["value"]["upgrades"]:
-        assert "No free agent beats your bench" in html
+        assert "No free agent beats a player you can safely drop" in html
+    assert "Roster balance" in html
 
 
 def test_drops_report_handles_missing_snapshot(result):
@@ -84,3 +86,12 @@ def test_drops_report_shows_alerts(result):
                 "alert": True}]
     html = drops_html({**result, "drops": {"compared_to": "2026-01-01", "changes": dropped, "dropped": dropped}})
     assert "Test Player" in html and "1 worth a look" in html
+
+
+def test_bye_week_page_says_so_and_skips_lineup_actions(result):
+    if not result["phase"]["bye"]:
+        pytest.skip("latest extract is not a playoff-bye week")
+    html = lineup_html(result)
+    assert "Playoff bye this week" in html and "chance to win" not in html and "team None" not in html
+    assert "Worth a closer look" not in html  # week-15 close calls don't matter on a bye
+

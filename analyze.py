@@ -13,7 +13,7 @@ from pathlib import Path
 
 import polars as pl
 
-from analytics import accuracy, availability, drops, lineup, value, waivers
+from analytics import accuracy, availability, drops, lineup, roster_plan, value, waivers
 from analytics.data import load_run, load_snapshot, run_dates
 from analytics.usage import usage_summary, usage_weekly
 from extract import ROOT, load_config
@@ -34,29 +34,51 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     avail = availability.availability_table(data, now, a_cfg["news_window_days"])
 
     review = lineup.review(data, team_id, acc, usage, vol, a_cfg["close_call_flip_prob"], now, avail)
-    holes = waivers.roster_holes(data["rosters"], data["roster-slots"], team_id, current_week, avail=avail)
+    phase = roster_plan.season_phase(info, current_week, review["opponent_id"])
+    week = phase["target_week"]  # next week when this week is my playoff bye
+    horizon = max(1, min(3, phase["final_week"] - week + 1))  # no point covering weeks after the season
+    slots = lineup.starting_slots(data["roster-slots"])
+    holes = waivers.roster_holes(data["rosters"], data["roster-slots"], team_id, week, horizon, avail=avail)
     cands = waivers.candidates(data, usage, team_id, a_cfg["low_owned_pct"], avail)
     short = waivers.shortlist(cands, holes, a_cfg["waiver_top_n"])
-    val = value.evaluate(data, avail, usage, team_id, a_cfg, lineup.starting_slots(data["roster-slots"]))
-    # Room for this week's hole pickups: never drop a starter or the backup for a questionable one.
-    keep = {d["starter"]["player_id"] for d in review["decisions"]} | {
-        d["alternative"]["player_id"] for d in review["decisions"]
-        if d["alternative"] and d["starter"].get("availability") == "uncertain"}
-    # ...nor a bench player whose drop would open a new hole in the next few weeks (byes, injuries).
+    val = value.evaluate(data, avail, usage, team_id, a_cfg, slots)
+    pool = val.pop("pool")
+
+    # One protected set for every move: this week's lineup, the backup named for each uncertain
+    # starter, and any bench player whose drop would open a new hole in the coming weeks.
+    keep = roster_plan.protected_ids(review)
     hole_key = lambda hs: {(h["week"], h["position"], h["have"]) for h in hs}
     for p in data["rosters"].filter((pl.col("team_id") == team_id) & (pl.col("lineup_slot") == "BE")).iter_rows(named=True):
         without = data["rosters"].filter(pl.col("player_id") != p["player_id"])
-        if hole_key(waivers.roster_holes(without, data["roster-slots"], team_id, current_week, avail=avail)) - hole_key(holes):
+        if hole_key(waivers.roster_holes(without, data["roster-slots"], team_id, week, horizon, avail=avail)) - hole_key(holes):
             keep.add(p["player_id"])
     slot_counts = dict(zip(data["roster-slots"]["slot"], data["roster-slots"]["count"]))
-    val["spares"] = value.spare_streamers(val["audit"], slot_counts, keep)
-    val["make_room"] = value.make_room(
-        val["audit"], [h for h in short["hole_fills"] if h["week"] == current_week],
-        slot_counts, keep, val["upgrades"],
-        value.min_keep_from_slots(lineup.starting_slots(data["roster-slots"])),
-        {"my_mean": review["my_projected"], "my_var": review["my_variance"],
-         "opp_mean": review["opponent_projected"], "opp_var": review["opponent_variance"],
-         "err_sd": dict(zip(acc["position"], acc["error_sd"]))}, val["spares"])
+    bye_weeks = {r["player_id"]: r["bye_week"] for frame in (data["rosters"], data["free-agents"])
+                 for r in frame.select("player_id", "bye_week").iter_rows(named=True)}
+    # Free agents whose game this week has already kicked off can't fill this week's hole.
+    locked = set()
+    if week == current_week and "game_time_local" in data["free-agents"].columns:
+        locked = {r["player_id"] for r in data["free-agents"].select("player_id", "game_time_local").drop_nulls()
+                  .iter_rows(named=True) if datetime.fromisoformat(r["game_time_local"]) <= now}
+    win = None if review["win_probability"] is None else {
+        "my_mean": review["my_projected"], "my_var": review["my_variance"],
+        "opp_mean": review["opponent_projected"], "opp_var": review["opponent_variance"],
+        "err_sd": dict(zip(acc["position"], acc["error_sd"]))}
+    plan = roster_plan.plan_moves(
+        val["audit"], value.waiver_pool(pool).to_dicts(), [h for h in short["hole_fills"] if h["week"] == week],
+        slots, slot_counts, keep, bye_weeks, phase,
+        {**a_cfg, "depth_backups": a_cfg.get("depth_backups", {})}, win, locked)
+    capacity = sum(n for s_, n in slot_counts.items() if s_ != "IR")
+    open_spots = capacity - sum(1 for p in val["audit"] if p["lineup_slot"] != "IR")
+    problems = roster_plan.check_consistency(plan["moves"], keep, plan["depth"], plan["depth_after"], open_spots)
+    if problems:  # never show contradicting advice: keep the lineup, drop the moves, say why
+        print("WARNING: roster moves dropped, inconsistent: " + "; ".join(problems))
+        plan["moves"] = []
+    val.update(moves=plan["moves"], depth=plan["depth"], spares=plan["spares"], consistency=problems,
+               upgrades=[m for m in plan["moves"] if m["kind"] == "upgrade"],
+               make_room=[m for m in plan["moves"] if m["kind"] == "hole"])
+    val["watch"] = value.watch_list(pool, team_id, {m["add"]["player_id"] for m in plan["moves"] if m.get("add")},
+                                    a_cfg["watch_limit"])
     teams = {str(r["team_id"]): r["team_name"] for r in data["rosters"].unique("team_id").iter_rows(named=True)}
 
     earlier = [d for d in run_dates(out_dir) if d < run_date]
@@ -84,7 +106,7 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
                    "role_opening", "out_teammates", "hidden_value", "unavailable"]
     return {
         "run_date": run_date, "generated_at": now.isoformat(timespec="minutes"),
-        "league": info, "week": current_week, "team_id": team_id,
+        "league": info, "week": current_week, "team_id": team_id, "phase": phase,
         "teams": teams,
         "evidence": {
             "projection_accuracy": acc.to_dicts(),
@@ -104,10 +126,22 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
     }
 
 
+def move_text(m: dict) -> str:
+    add = m["add"]["player_name"] if m.get("add") else "-"
+    how = (f"drop {m['drop']['player_name']} ({m['drop']['ros_label']}, {m['drop']['tier']})" if m.get("drop")
+           else f"move {m['ir_move']['player_name']} to IR" if m.get("ir_move") else m.get("room") or "no safe drop")
+    opt = "" if m.get("worth_it") else " (optional)"
+    return f"{m['kind']} week {m['week']} {m['position']}: add {add}; {how}{opt}"
+
+
 def print_summary(r: dict) -> None:
-    lu = r["lineup"]
-    print(f"\nWeek {r['week']} lineup: projected {lu['my_projected']} vs {lu['opponent_projected']} "
-          f"(win probability {lu['win_probability']:.0%})")
+    lu, ph = r["lineup"], r["phase"]
+    if ph["bye"]:
+        print(f"\nWeek {r['week']}: playoff bye. Moves below are for week {ph['target_week']}.")
+    elif ph["no_game"]:
+        print(f"\nWeek {r['week']}: no game for this team.")
+    win = "no opponent" if lu["win_probability"] is None else f"win probability {lu['win_probability']:.0%}"
+    print(f"\nWeek {r['week']} lineup: projected {lu['my_projected']} vs {lu['opponent_projected']} ({win})")
     ch = lu["changes"]
     for s in ch["start"]:
         print(f"  START {s['name']} at {s['slot']} ({s['projected']})")
@@ -120,22 +154,18 @@ def print_summary(r: dict) -> None:
             for line in d["flags"] + d["reasons"]:
                 print(f"      {line}")
 
-    print("\nRoster holes:")
+    v = r["value"]
+    print("\nDepth (reliable players vs target): " + ", ".join(
+        f"{d['position']} {d['reliable']:g}/{d['need']:g} {d['status']}" for d in v["depth"]))
+    print("Roster holes:")
     for h in r["waivers"]["holes"] or [{"week": "-", "position": "none", "options": []}]:
         opts = ", ".join(o["player_name"] for o in h["options"])
         print(f"  week {h['week']} {h['position']}: {opts}")
-    for s in r["value"].get("spares", []):
-        print(f"  drop spare {s['position']} {s['player_name']} ({s['ros_label']})")
-    for m in r["value"].get("make_room", []):
-        how = (f"drop {m['drop']['player_name']} ({m['drop']['ros_label']}, {m['drop']['tier']})" if m["drop"]
-               else f"move {m['ir_move']['player_name']} to IR" if m["ir_move"] else m["room"] or "no safe drop")
-        print(f"  make room for {m['add']['player_name'] if m['add'] else '-'}: {how}; "
-              f"win {m['win_before']:.0%} -> {(m['win_after'] or 0):.0%}{'' if m['worth_it'] else ' (optional)'}")
-    v = r["value"]
-    print(f"Upgrades (expert ROS ranks from {v['ros_scraped']}):")
-    for u in v["upgrades"] or [None]:
-        print(f"  add {u['add']['player_name']} ({u['add_label']}), drop {u['drop']['player_name']} ({u['drop_label']})"
-              if u else "  none: no free agent beats your bench")
+    print(f"Moves (expert ROS ranks from {v['ros_scraped']}):")
+    for m in v["moves"] or [None]:
+        print(f"  {move_text(m)}" if m else "  none")
+    if v["consistency"]:
+        print("  dropped as inconsistent: " + "; ".join(v["consistency"]))
     print("Droppable on your roster: " + (", ".join(f"{p['player_name']} ({p['ros_label']})" for p in v["audit"]
                                                     if p["tier"] == "droppable") or "none"))
     print("Watch list: " + (", ".join(w["player_name"] for w in v["watch"]) or "none"))

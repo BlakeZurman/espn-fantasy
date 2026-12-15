@@ -272,14 +272,17 @@ def room_text(m) -> str:
 
 def make_room_todo(m) -> tuple[str, str]:
     """'Do this' line for a hole pickup: who to add, who goes, and what it does to the matchup."""
+    if m["add"] is None:
+        return ("act", f"Your <b>{e(slot_label(m['position']))}</b> slot is empty in week {m['week']} and no "
+                       f"available free agent fits it.")
     a, others = m["add"], [o for o in m["options"][1:]]
     alt = f" (or {', '.join(e(o['player_name']) for o in others)})" if others else ""
     win = (f"Win chance {pct(m['win_before'])} &rarr; {pct(m['win_after'])}."
-           if m["win_after"] is not None else "")
+           if m.get("win_after") is not None else "")
     slot = e(slot_label(m["position"]))
     if m["room"] is None:
-        return ("watch", f"Pick up a <b>{slot}</b> only if you want to: {room_text(m)}. "
-                         f"Best option: {e(a['player_name'])}{alt}. {win}")
+        return ("act", f"Your {slot} slot is empty in week {m['week']}, but {room_text(m)}. Best pickup: "
+                       f"<b>{e(a['player_name'])}</b>{alt}. Decide who goes, or start the slot empty. {win}")
     lead = "Pick up" if m["worth_it"] else "Optional: pick up"
     note = "" if m["worth_it"] else " Barely moves this week's matchup, so it's your call."
     when = f" for week {m['week']} only" if m.get("stream") else ""
@@ -289,74 +292,103 @@ def make_room_todo(m) -> tuple[str, str]:
             f"{lead} <b>{e(a['player_name'])}</b> at {slot}{when}{alt}; {room_text(m)}. {win}{note}{after}")
 
 
-def lineup_html(r, **page_opts) -> str:
-    lu, teams = r["lineup"], r["teams"]
-    opp = teams.get(str(lu["opponent_id"]), f"team {lu['opponent_id']}")
-    win = lu["win_probability"]
-    win_kind = "good" if win >= 0.55 else "watch" if win >= 0.45 else "act"
-    body = (f'<table role="presentation" style="width:100%;border-collapse:collapse;text-align:center"><tr>'
-            f'<td style="width:42%"><div style="font-size:12px;color:{MUTED}">You</div>'
-            f'<div style="font-size:34px;font-weight:700;letter-spacing:-1px">{num(lu["my_projected"])}</div></td>'
-            f'<td style="width:16%;font-size:13px;color:{FAINT}">vs</td>'
-            f'<td style="width:42%"><div style="font-size:12px;color:{MUTED}">{e(opp)}</div>'
-            f'<div style="font-size:34px;font-weight:700;letter-spacing:-1px;color:{MUTED}">{num(lu["opponent_projected"])}</div></td>'
-            f'</tr></table>'
-            f'<div style="text-align:center;margin-top:8px">{pill(f"{pct(win)} chance to win", win_kind)}</div>')
+def upgrade_todo(m) -> tuple[str, str]:
+    return ("act", f"Waiver upgrade: add <b>{e(m['add']['player_name'])}</b> ({e(m['add_label'])}), "
+                   f"drop <b>{e(m['drop']['player_name'])}</b> ({e(m['drop_label'])}). "
+                   f'<a href="waivers.html" style="color:{ACCENT};text-decoration:none">Details</a>')
 
+
+def balance_todo(m) -> tuple[str, str]:
+    """Depth swap: a thin position gets a healthy backup, paid for by a position with spares."""
+    a, pos = m["add"], e(slot_label(m["position"]))
+    if m["room"] == "drop":
+        d = m["drop"]
+        why = (f"a spare {e(d['position'])}" if d["position"] != m["position"]
+               and d["position"] in ("K", "D/ST") else f"you have more {e(d['position'])}s than you can start"
+               if d["position"] != m["position"] else "less likely to play")
+        room = f"drop <b>{e(d['player_name'])}</b> ({e(m['drop_label'])}, {why})"
+    else:
+        room = room_text(m)
+    depth = f"You have {m['reliable']:g} reliable {pos}s counting questionable players at 71%; the target is {m['target']:g}."
+    if m["worth_it"]:
+        return ("act", f"Add depth: <b>{e(a['player_name'])}</b> ({e(m['add_label'])}) at {pos}; {room}. {depth}")
+    return ("watch", f"Worth considering: add <b>{e(a['player_name'])}</b> ({e(m['add_label'])}) as {pos} cover; "
+                     f"{room}. {depth} In the playoffs a bench player who won't start scores nothing.")
+
+
+def lineup_html(r, **page_opts) -> str:
+    lu, teams, ph = r["lineup"], r["teams"], r.get("phase") or {}
+    win = lu["win_probability"]
+    if win is None:
+        headline = (f"Playoff bye this week. Your next game is week {ph['target_week']}, and the moves below "
+                    f"are for that game." if ph.get("bye") else "No game for your team this week.")
+        body = (f'<div style="text-align:center;font-size:34px;font-weight:700;letter-spacing:-1px">'
+                f'{num(lu["my_projected"])}</div>'
+                f'<div style="text-align:center;margin-top:8px">{pill(headline, "good" if ph.get("bye") else None)}</div>')
+    else:
+        opp = teams.get(str(lu["opponent_id"]), f"team {lu['opponent_id']}")
+        win_kind = "good" if win >= 0.55 else "watch" if win >= 0.45 else "act"
+        body = (f'<table role="presentation" style="width:100%;border-collapse:collapse;text-align:center"><tr>'
+                f'<td style="width:42%"><div style="font-size:12px;color:{MUTED}">You</div>'
+                f'<div style="font-size:34px;font-weight:700;letter-spacing:-1px">{num(lu["my_projected"])}</div></td>'
+                f'<td style="width:16%;font-size:13px;color:{FAINT}">vs</td>'
+                f'<td style="width:42%"><div style="font-size:12px;color:{MUTED}">{e(opp)}</div>'
+                f'<div style="font-size:34px;font-weight:700;letter-spacing:-1px;color:{MUTED}">{num(lu["opponent_projected"])}</div></td>'
+                f'</tr></table>'
+                f'<div style="text-align:center;margin-top:8px">{pill(f"{pct(win)} chance to win", win_kind)}</div>')
+
+    v = r.get("value", {})
+    moves = v.get("moves", [])
+    dropped = {m["drop"]["player_name"] for m in moves if m.get("drop")}
     todo = []
+    plays = not ph.get("bye") and not ph.get("no_game")
     ch = lu["changes"]
-    for b in ch["bench"]:
-        why = f" &middot; {e(b['reason'])}" if b["reason"] else ""
-        todo.append(("act", f"Bench <b>{e(b['name'])}</b>{why}"))
-    for s in ch["start"]:
-        todo.append(("act", f"Start <b>{e(s['name'])}</b> at {e(slot_label(s['slot']))} &middot; {num(s['projected'])} proj"))
-    plans = {m["position"]: m for m in r.get("value", {}).get("make_room", [])}
-    for h in [h for h in r["waivers"]["holes"] if h["week"] == r["week"]]:
-        m = plans.get(h["position"])
-        if m is None or m["add"] is None:
-            opts = ", ".join(f"{e(o['player_name'])} ({e(team(o['nfl_team']))})" for o in h["options"]) or "none found"
-            todo.append(("act", f"Pick up a <b>{e(slot_label(h['position']))}</b>: {opts}"))
-            continue
-        todo.append(make_room_todo(m))
-    used = {m["drop"]["player_id"] for m in plans.values() if m.get("drop")}
-    for s in r.get("value", {}).get("spares", []):
-        if s["player_id"] in used:
-            continue
-        kept = f" {e(s['kept']['player_name'])} ({e(s['kept']['ros_label'])}) is your starter." if s.get("kept") else ""
-        todo.append(("act", f"Drop <b>{e(s['player_name'])}</b> ({e(s['ros_label'])}), your spare "
-                            f"{e(slot_label(s['position']))}.{kept} You only start one, and a comparable one is "
-                            f"always on waivers, so the bench spot is worth more."))
-    for u in r.get("value", {}).get("upgrades", []):
-        todo.append(("act", f"Waiver upgrade: add <b>{e(u['add']['player_name'])}</b> ({e(u['add_label'])}), "
-                            f"drop <b>{e(u['drop']['player_name'])}</b> ({e(u['drop_label'])}). "
-                            f'<a href="waivers.html" style="color:{ACCENT};text-decoration:none">Details</a>'))
-    for d in lu["decisions"]:
-        s, c = d["starter"], d.get("commit")
-        if c and d["alternative"]:
-            a, slot = d["alternative"], e(slot_label(d["slot"]))
-            timing = (f"{e(s['name'])} ({e(s['availability_reason'])}) plays {e(c['starter_kickoff'])}, after "
-                      f"{e(a['name'])}'s {e(c['backup_kickoff'])} game locks, so you can't wait for his status. "
-                      f"Players listed {e(c['tag'])} play about {pct(c['play_prob'])} of the time.")
-            if d["lean"] == a["name"]:
-                todo.append(("act", f"Start <b>{e(a['name'])}</b> over <b>{e(s['name'])}</b> at {slot}: {timing} "
-                                    f"Win chance {pct(c['swap_win'])} vs {pct(c['keep_win'])}."))
-            else:
-                todo.append(("watch", f"Keep <b>{e(s['name'])}</b> at {slot}: {timing} Still the better bet: win "
-                                      f"chance {pct(c['keep_win'])} vs {pct(c['swap_win'])} with {e(a['name'])}. "
-                                      f"If news before {e(c['backup_kickoff'])} says he's out, start {e(a['name'])}."))
-        elif s.get("availability") == "uncertain":
-            backup = f" Backup: {e(d['alternative']['name'])}." if d["alternative"] else ""
-            todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"))
+    if plays:
+        for b in ch["bench"]:
+            if b["name"] in dropped:
+                continue  # the drop line below covers him: "bench X" then "drop X" says the same thing twice
+            why = f" &middot; {e(b['reason'])}" if b["reason"] else ""
+            todo.append(("act", f"Bench <b>{e(b['name'])}</b>{why}"))
+        for s in ch["start"]:
+            todo.append(("act", f"Start <b>{e(s['name'])}</b> at {e(slot_label(s['slot']))} &middot; {num(s['projected'])} proj"))
+    for m in moves:
+        todo.append(make_room_todo(m) if m["kind"] == "hole" else upgrade_todo(m) if m["kind"] == "upgrade"
+                    else balance_todo(m))
+    if plays:
+        for d in lu["decisions"]:
+            s, c = d["starter"], d.get("commit")
+            if c and d["alternative"]:
+                a, slot = d["alternative"], e(slot_label(d["slot"]))
+                timing = (f"{e(s['name'])} ({e(s['availability_reason'])}) plays {e(c['starter_kickoff'])}, after "
+                          f"{e(a['name'])}'s {e(c['backup_kickoff'])} game locks, so you can't wait for his status. "
+                          f"Players listed {e(c['tag'])} play about {pct(c['play_prob'])} of the time.")
+                odds = ((pct(c["swap_win"]), pct(c["keep_win"]), "win chance") if "swap_win" in c and c.get("keep_win") is not None
+                        else (num(c.get("swap_pts")), num(c.get("keep_pts")), "expected points"))
+                if d["lean"] == a["name"]:
+                    todo.append(("act", f"Start <b>{e(a['name'])}</b> over <b>{e(s['name'])}</b> at {slot}: {timing} "
+                                        f"{odds[2].capitalize()} {odds[0]} vs {odds[1]}."))
+                else:
+                    todo.append(("watch", f"Keep <b>{e(s['name'])}</b> at {slot}: {timing} Still the better bet: "
+                                          f"{odds[2]} {odds[1]} vs {odds[0]} with {e(a['name'])}. "
+                                          f"If news before {e(c['backup_kickoff'])} says he's out, start {e(a['name'])}."))
+            elif s.get("availability") == "uncertain":
+                backup = f" Backup: {e(d['alternative']['name'])}." if d["alternative"] else ""
+                todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"))
+    else:
+        hurt = [d["starter"] for d in lu["decisions"] if d["starter"].get("availability") == "uncertain"]
+        if hurt:
+            todo.append(("watch", "Injuries to follow before week " + str(ph.get("target_week", "")) + ": "
+                         + "; ".join(f"<b>{e(h['name'])}</b> ({e(h['availability_reason'])})" for h in hurt) + "."))
     body += h2("Do this")
     body += (f'<table role="presentation" style="width:100%;border-collapse:collapse">{"".join(todo_row(k, t) for k, t in todo)}</table>'
              if todo else p(f"{dot('good')}&nbsp; Nothing to change. Your lineup matches the projections.", INK))
 
-    attention = [d for d in lu["decisions"] if d["needs_attention"] and d["alternative"]]
+    attention = [d for d in lu["decisions"] if d["needs_attention"] and d["alternative"] and plays]
     if attention:
         body += h2("Worth a closer look")
         body += "".join(decision_card(d) for d in attention)
 
-    notes = [n for d in lu["decisions"] if d not in attention for n in d.get("notes", [])]
+    notes = [n for d in lu["decisions"] if d not in attention and plays for n in d.get("notes", [])]
     if notes:
         body += h2("Close, but keep")
         body += box(p("Near coin flips on paper, but switching would lower your chance to win.", MUTED, 13) +
@@ -371,7 +403,7 @@ def lineup_html(r, **page_opts) -> str:
             name += f'<div style="font-size:12px;color:{STATUS[kind][0]}">{e(note)}</div>'
         rows.append([f"{dot(kind)}&nbsp; {e(slot_label(d['slot']))}", name,
                      num(d["starter"]["projected"]), matchup_text(d["starter"])])
-    body += h2("Starting lineup")
+    body += h2("Starting lineup" if plays else "Your lineup (no game this week)")
     body += table(["Slot", "Player", "Proj", "Matchup"], rows, ["left", "left", "right", "left"])
     body += p(f"{dot('good')} Good &nbsp;&nbsp; {dot('watch')} Watch &nbsp;&nbsp; {dot('act')} Act now", FAINT, 12)
     return page(f"Week {r['week']} lineup", f"{r['league']['league_name']} · {teams.get(str(r['team_id']), '')}",
@@ -431,14 +463,33 @@ def upgrade_card(u, extra) -> str:
 def waivers_html(r, extra, **page_opts) -> str:
     v, w = r["value"], r["waivers"]
     body = p(f"Ranks are FantasyPros expert consensus for the rest of the season (updated {e(v['ros_scraped'])}). "
-             f"A free agent shows up here only if the experts rank him clearly above one of your bench players.",
+             f"A free agent shows up here only if the experts rank him clearly above a player you can safely drop: "
+             f"not this week's starters, not a backup for a questionable starter, and not if it leaves a "
+             f"position short.",
              MUTED, 13, margin="0 0 4px")
 
     body += h2("Upgrades")
     if v["upgrades"]:
         body += "".join(upgrade_card(u, extra) for u in v["upgrades"])
     else:
-        body += p(f"{dot('good')}&nbsp; No free agent beats your bench right now.", INK)
+        body += p(f"{dot('good')}&nbsp; No free agent beats a player you can safely drop right now.", INK)
+    for m in [m for m in v.get("moves", []) if m["kind"] == "balance"]:
+        kind, text = balance_todo(m)
+        body += box(p(f"{dot(kind)}&nbsp; {text}", INK, 14, margin="0"))
+
+    if v.get("depth"):
+        body += h2("Roster balance")
+        label = {"short": ("act", "Short"), "thin": ("watch", "Thin: no spare"), "ok": ("good", "OK"),
+                 "surplus": ("good", "Extra players")}
+        body += table(["", "Position", "Reliable", "Target"],
+                      [[dot(label[d["status"]][0]), f"{e(d['position'].replace('/', ' + ') + ' (flex)' if '/' in d['position'] and d['position'] != 'D/ST' else d['position'])} &middot; "
+                        f"<span style='color:{MUTED}'>{label[d['status']][1]}</span>",
+                        f"{d['reliable']:g}", f"{d['need']:g}"] for d in v["depth"]],
+                      ["left", "left", "right", "right"])
+        body += p("Reliable counts each player by his chance to play: 1 if healthy, 0.71 if questionable, "
+                  "0.07 if doubtful, 0 if out or on bye. The target is your starters plus one backup at RB and "
+                  "WR (and one more RB/WR/TE for the flex). A drop is never suggested if it would take a "
+                  "position below its target.", MUTED, 12, margin="0 0 6px")
 
     rows = []
     spare_ids = {s["player_id"] for s in v.get("spares", [])}
@@ -483,7 +534,7 @@ def waivers_html(r, extra, **page_opts) -> str:
         plans = {m["position"]: m for m in v.get("make_room", [])}
         for h in w["holes"]:
             opts = ", ".join(e(o["player_name"]) for o in h["options"]) or "none found"
-            m = plans.get(h["position"]) if h["week"] == r["week"] else None
+            m = plans.get(h["position"]) if h["week"] == (r.get("phase") or {}).get("target_week", r["week"]) else None
             if m and m["add"]:
                 opts += f'<div style="font-size:12px;color:{MUTED}">To add {e(m["add"]["player_name"])}: {room_text(m)}</div>'
             rows.append([str(h["week"]), e(slot_label(h["position"])), f"{h['have']} of {h['need']}", opts])

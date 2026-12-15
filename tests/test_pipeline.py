@@ -59,3 +59,11 @@ def test_email_has_html_and_attachment(tmp_path):
     msg = build("s", "<p>hi</p>", "from@example.com", "to@example.com", [csv])
     parts = [p.get_content_type() for p in msg.walk()]
     assert "text/html" in parts and "text/csv" in parts
+
+
+def test_lineup_subject_on_a_playoff_bye_has_no_win_chance():
+    r = {"week": 15, "phase": {"bye": True, "target_week": 16},
+         "lineup": {"win_probability": None, "changes": {"start": []}, "decisions": []},
+         "waivers": {"holes": [{"week": 16, "position": "RB"}], "hidden": []}}
+    assert subject("lineup", r) == "Week 15 lineup: playoff bye, moves for week 16"
+    assert subject("waivers", r) == "Week 15 waivers: 0 hidden-value adds, need RB"

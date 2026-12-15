@@ -190,6 +190,31 @@ advice stands: start the starter and swap if he's ruled out.
 Not yet known: whether ESPN already lowers projections for questionable players, and how much
 practice reports (full vs limited) change the 71%.
 
+### One roster-move engine, depth targets and the playoff bye (2026-12-15)
+Trigger: week 15 told the owner to drop Justice Hill (the only healthy RB, and Judkins' named
+backup) for a 7th WR, had once said to drop a spare D/ST with nothing to add, and showed "team
+None, 100% chance to win" during the owner's first-round playoff bye. A code review found 9
+logic bugs (all confirmed): three drop functions with three different "who is safe" rules,
+questionable players counted as healthy depth, RB/WR/TE compared on one overall rank with no
+check of which position had players to spare, and no handling for weeks without an opponent.
+
+Built (plan: `docs/2026-12-15-roster-logic-and-research-agent.md`, research:
+`docs/2026-12-15-roster-research.md`):
+- `analytics/roster_plan.py` makes every move (hole fills, upgrades, depth swaps) with one
+  protected set (this week's starters and each questionable starter's backup) and one depth
+  check: starters + 1 reliable backup at RB and WR + 1 for the flex, questionable players at 71%.
+  A drop never takes a position below its target, and every drop is paired with an add.
+  `check_consistency` checks the finished list, and a run with contradictions shows no moves.
+- Playoff phase: a first-round bye aims the moves at next week and hides this week's close calls.
+  A later round with no opponent says there's no game. With no opponent, lineup choices compare
+  projected points, not a meaningless 100% win chance.
+- Each questionable starter gets his own backup, a healthy one if any is free. Starters who are
+  out count as 0 in the projected total. Free agents who are out this week are never adds.
+- Depth swaps: when a position is short, or thin in the playoffs while another has 2+ spares,
+  suggest a healthy, roster-worthy free agent paid for by the surplus position.
+- Tests: scenario tests (`tests/test_roster_plan.py`), a 1,500-roster property test
+  (`tests/test_properties.py`, Hypothesis) and a regression test on the 2026-12-15 extract.
+
 ## Status (2026-10-27): done for now
 Everything above is built, tested (46 tests) and running on schedule.
 
@@ -206,4 +231,6 @@ Everything above is built, tested (46 tests) and running on schedule.
 - Schedule runtime: **GitHub Actions** (decided 2026-10-27).
 - Email: sent from the user's personal Gmail with an app password (decided 2026-10-27).
 - Player value anchored on FantasyPros expert consensus ROS ranks (decided 2026-10-28).
-- No Claude/LLM at run time; the pipeline is plain Python (decided 2026-10-27).
+- No Claude/LLM at run time; the pipeline is plain Python (decided 2026-10-27). Under review
+  2026-12-15 for a research agent (see docs/2026-12-15-roster-logic-and-research-agent.md section 5).
+- Roster moves come from one engine with depth targets (decided 2026-12-15; see docs/DECISIONS.md).

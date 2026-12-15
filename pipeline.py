@@ -105,9 +105,14 @@ def subject(kind: str, r: dict) -> str:
     lu, w = r["lineup"], r["waivers"]
     if kind == "lineup":
         todo = len(lu["changes"]["start"]) + sum(1 for d in lu["decisions"] if d["needs_attention"])
+        ph = r.get("phase") or {}
+        if lu["win_probability"] is None:  # playoff bye or no game: no matchup to win
+            return (f"Week {r['week']} lineup: playoff bye, moves for week {ph.get('target_week')}" if ph.get("bye")
+                    else f"Week {r['week']} lineup: no game this week")
         return f"Week {r['week']} lineup: {todo} to review, {lu['win_probability']:.0%} to win"
     if kind == "waivers":
-        holes = ", ".join(sorted({h["position"] for h in w["holes"] if h["week"] == r["week"]}))
+        week = (r.get("phase") or {}).get("target_week", r["week"])  # next week on a playoff bye
+        holes = ", ".join(sorted({h["position"] for h in w["holes"] if h["week"] == week}))
         return f"Week {r['week']} waivers: {len(w['hidden'])} hidden-value adds" + (f", need {holes}" if holes else "")
     alerts = [d for d in r["drops"]["dropped"] if d["alert"]]
     if not alerts:

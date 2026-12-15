@@ -42,3 +42,15 @@ WR = [12, 30, 50]
 TE = [5, 10, 16]
 K = [5, 12, 20]
 "D/ST" = [5, 12, 20]
+
+# Depth targets (analytics/roster_plan.py, docs/2026-12-15-roster-research.md): reliable backups
+# to keep beyond the starting slots. In 2026 a fantasy-relevant RB missed 12% of weeks and a WR 15%,
+# so one reliable backup covers ~98% of weeks; the flex slot adds one more RB/WR/TE on top.
+# K and D/ST are streamed and a backup QB or TE is rarely started, so none are required.
+[analytics.depth_backups]
+QB = 0
+RB = 1
+WR = 1
+TE = 0
+K = 0
+"D/ST" = 0
