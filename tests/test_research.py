@@ -237,7 +237,8 @@ def test_new_headline_on_a_pickup_triggers_research(tmp_path):
 def test_prompt_names_the_target_week_and_lines_name_the_player(tmp_path):
     client = FakeClient()
     out = research.run(analysis(), cfg(max_players_per_run=1), tmp_path, NOW, client)
-    assert "NFL week 16" in client.calls[0]["messages"][0]["content"]  # the bye week's moves are for week 16
+    prompt = client.calls[0]["messages"][0]["content"]
+    assert "current NFL week is 15" in prompt and "decision is for NFL week 16" in prompt  # bye: week 15 not over
     assert "Research (Quinshon Judkins, game-time decision)" in research_inline(out[1], "Quinshon Judkins")
 
 

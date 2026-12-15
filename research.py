@@ -158,13 +158,25 @@ def parse(resp) -> dict:
             "as_of": data.get("as_of"), "sources": links[:4]}
 
 
+def when_text(current_week: int | None, week: int | None) -> str:
+    """Which NFL week it is and which one the decision is for. Without the current week, models
+    read 'the decision is for week 16' as 'week 15 is over' during a playoff bye."""
+    if not week:
+        return ""
+    if current_week and current_week != week:
+        return (f" The current NFL week is {current_week} and its games are not all played yet; the most recent "
+                f"completed week may be {current_week - 1}. The decision is for NFL week {week}: judge his "
+                f"outlook for that week's game.")
+    return f" The decision is for this week, NFL week {week}: judge his outlook for this week's game."
+
+
 def research_player(client, t: dict, now: datetime, max_searches: int, week: int | None = None,
-                    model: str = DEFAULT_MODEL) -> tuple[dict, float]:
+                    model: str = DEFAULT_MODEL, current_week: int | None = None) -> tuple[dict, float]:
     """One request (plus resumes if the server pauses a long search turn). Returns (result, cost)."""
     prompt = (f"Today is {now:%A %B %d, %Y}. Player: {t['player_name']} ({t.get('position')}, "
               f"{t.get('nfl_team')}). Why he matters: {t['why']}. What we already know: "
               f"{t['context'] or 'nothing beyond his ESPN status'}."
-              + (f" The decision is for NFL week {week}: judge his outlook for that week's game." if week else ""))
+              + when_text(current_week, week))
     messages = [{"role": "user", "content": prompt}]
     tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": max_searches}]
     cost = 0.0
@@ -255,7 +267,8 @@ def run(r: dict, cfg: dict, state_dir: Path, now: datetime, client=None, offline
                 out[t["player_id"]] = {**prior, "stale": True}
             continue
         try:
-            result, cost = research_player(client, t, now, int(rc.get("max_searches_per_player", 3)), week, model)
+            result, cost = research_player(client, t, now, int(rc.get("max_searches_per_player", 3)), week, model,
+                                           r.get("week"))
         except Exception as exc:  # anything else unexpected: the page shows without research
             result, cost = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 0.0
         new_cost += cost
