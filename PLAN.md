@@ -233,5 +233,5 @@ Everything above is built, tested (46 tests) and running on schedule.
 - Player value anchored on FantasyPros expert consensus ROS ranks (decided 2026-10-28).
 - No Claude/LLM at run time; the pipeline is plain Python (decided 2026-10-27). Changed 2026-12-15:
   an optional research agent adds source-linked news reads to cards, and lineup and moves stay
-  plain Python (docs/DECISIONS.md).
+  plain Python (docs/DECISIONS.md). The agent is currently off (2026-12-15).
 - Roster moves come from one engine with depth targets (decided 2026-12-15; see docs/DECISIONS.md).

@@ -1,8 +1,9 @@
 # Plan: fix how the app recommends roster moves, test it, and add a research agent
 
 Date: 2026-12-15. Status: **sections 2-4 approved and built 2026-12-15** (commit e9f33b2).
-**Section 5: option A chosen and built 2026-12-15, switched off** until the owner adds the API key,
-sets the spend limit and approves a measured test run (see "Option A as built" in section 5).
+**Section 5: option A built 2026-12-15, tested live on three models, then switched OFF** by the
+owner the same day (`[research] enabled = false`, commit d317a0c). See "Option A as built" and
+"Live test runs" in section 5.
 
 Changes from this plan during the build:
 - Depth target is **1** reliable backup at RB (not 2): the measured miss rates show one backup
@@ -194,6 +195,22 @@ without it.
   million tokens. Changing the model re-researches every player once.
 - The first cost estimate (about $0.07 per player, before any real run) comes from the fake-client
   test's token counts, not from measurement.
+
+### Live test runs and status (2026-12-15)
+
+| Model | 6 players | Per player | Reads |
+|---|---|---|---|
+| `claude-opus-5-5` | $1.32 | $0.22 | Decisive ("likely plays", "role change"), correct weeks |
+| `claude-haiku-5-5` | $0.157 | $0.026 | Every player "unclear"; one read had no source; mislabeled a week |
+| `claude-sonnet-5-5` | $0.72 | $0.12 | Close to Opus; mislabeled a week (prompt bug, below) |
+
+- The week mix-ups came from the prompt naming only the target week (16) during the playoff bye, so
+  the models took week 15 as already played. Fixed in 2043bba: the prompt now names the current
+  week as well. Not yet checked on a live run.
+- Total spent on the tests: $2.19 (December).
+- **Status: off.** The owner turned research off after the tests (d317a0c). The model setting stays
+  `claude-sonnet-5-5` for when it is turned back on. Re-enabling: set `enabled = true`, check
+  `monthly_budget_usd` (Sonnet's worst case is about $1.40 a day), commit and push.
 
 ## 6. Code-review findings on the current logic
 

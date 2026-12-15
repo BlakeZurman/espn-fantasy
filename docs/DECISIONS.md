@@ -31,6 +31,9 @@ Earlier decisions (2026-10-27 to 2026-11-17) are listed at the end of [PLAN.md](
   heavier to set up and keep running); research only on request in a session (free, not automatic).
 - **Effect:** reverses "No Claude/LLM at run time" (2026-10-27) for evidence only. Lineup and moves
   are still plain Python and don't read the research. Costs money once switched on.
+- **Update 2026-12-15:** tested live on Opus 5.5 ($0.22 a player), Haiku 5.5 ($0.026, weaker reads)
+  and Sonnet 5.5 ($0.12). The owner then turned it **off** (`enabled = false`), with Sonnet 5.5 kept
+  as the model for when it comes back. Results are in the plan doc, section 5.
 
 ## 2026-12-15: playoff bye and no-opponent weeks
 

@@ -50,9 +50,13 @@ Secrets in this repo (Settings > Secrets and variables > Actions):
 
 Without `SITE_TOKEN` the runs still work; pages are saved as run artifacts instead of published.
 
-**Research agent (optional, off by default, costs money).** `research.py` adds a short,
-source-linked news read to the cards of questionable starters, their backups and suggested pickups.
-It never changes the lineup or the moves. To turn it on:
+**Research agent (optional, costs money): currently OFF** (turned off 2026-12-15 after test runs).
+`research.py` adds a short, source-linked news read to the cards of questionable starters, their
+backups and suggested pickups. It never changes the lineup or the moves. The key is already stored
+as the repo secret `ANTHROPIC_FANTASY_API_KEY`, and `[research] model` is `claude-sonnet-5-5`
+(measured: about $0.12 a player; Opus $0.22; Haiku $0.026 with weaker reads). To turn it back on,
+set `[research] enabled = true` (and raise `monthly_budget_usd` if needed), then commit and push.
+First-time setup, for reference:
 1. Create an API key at console.anthropic.com (billed separately from a Claude subscription) and set
    a **monthly spend limit** there.
 2. Add it as the repo secret `ANTHROPIC_FANTASY_API_KEY` (the workflow passes it to the code as
