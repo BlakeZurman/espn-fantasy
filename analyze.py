@@ -36,6 +36,9 @@ def analyze(out_dir: Path, run_date: str, cfg: dict, now: datetime) -> dict:
 
     review = lineup.review(data, team_id, acc, usage, vol, a_cfg["close_call_flip_prob"], now, avail)
     phase = roster_plan.season_phase(info, current_week, review["opponent_id"])
+    if phase["bye"]:  # my playoff bye: review the lineup for next week's game, not this week's locks
+        review = lineup.review(data, team_id, acc, usage, vol, a_cfg["close_call_flip_prob"], now, avail,
+                               next_week=phase["target_week"])
     week = phase["target_week"]  # next week when this week is my playoff bye
     horizon = max(1, min(3, phase["final_week"] - week + 1))  # no point covering weeks after the season
     slots = lineup.starting_slots(data["roster-slots"])

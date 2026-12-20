@@ -105,6 +105,7 @@ def _card(p):
     return {"player_id": p["player_id"], "name": p["player_name"], "position": p["position"], "nfl_team": "XXX",
             "projected": p["projected_points"], "availability": p.get("availability"),
             "availability_reason": p.get("availability_reason"), "on_bye": p["on_bye"], "locked": False,
+            "injury_status": p["injury_status"],
             "opponent": "SF", "opponent_rank": 12, "matchup": "neutral", "espn_typical_miss": 7.0}
 
 
@@ -115,7 +116,7 @@ def _lp(pid, name, pos, proj, slot="BE", avail="active", reason="", tag="ACTIVE"
             "projection_missing": False, "game_time": None, "locked": False}
 
 
-def sample_result():
+def sample_result(bye: bool = False):
     """A week-16 result: Judkins (ESPN's RB slot) is out, Gibbs is questionable, Meyers beats Evans,
     a close call at WR, and two upgrades (one WR-for-WR, one RB-for-WR from a surplus of RBs)."""
     from datetime import datetime as dt
@@ -132,6 +133,9 @@ def sample_result():
         _lp(5, "Nico Collins", "WR", 14.0, "RB/WR/TE"), _lp(6, "Luther Burden III", "WR", 12.0, "WR"),
         _lp(7, "Mike Evans", "WR", 9.0, "WR"), _lp(8, "Jakobi Meyers", "WR", 16.0), _lp(9, "Jordyn Tyson", "WR", 11.6),
     ]
+    if bye:  # what team_players(next_week=16) does: tags and projections are this week's, listed right now
+        for p in players:
+            p["listed_now"] = True
     by_id = {p["player_id"]: p for p in players}
     best = {1: "RB", 3: "RB", 8: "WR", 6: "WR", 5: "RB/WR/TE"}
     err_sd = {"RB": 7.0, "WR": 7.4}
@@ -141,6 +145,8 @@ def sample_result():
              ("WR", 6, 9, 0.62, 0.615), ("RB/WR/TE", 5, None, 0.62, None)]
     decisions = []
     for slot, s, a, base, swap in pairs:
+        if bye:  # no opponent: decisions compare projected points, never win chances
+            base, swap = None, None
         d = lineup._decision(slot, by_id[s], by_id.get(a), err_sd, 0.30, base, swap, now)
         d["starter"].update(_card(by_id[s]))
         if d["alternative"]:
@@ -153,6 +159,18 @@ def sample_result():
     upgrades = [m for m in same["moves"] + cross["moves"] if m["kind"] == "upgrade"]
     for m in upgrades:
         m["add"]["percent_owned"] = 12.0
+    if bye:
+        return {
+            "run_date": "2026-12-18", "generated_at": "2026-12-18T09:00", "week": 15, "team_id": 1,
+            "league": {"league_name": "Sample League"}, "teams": {"1": "My Team"},
+            "phase": {"playoffs": True, "bye": True, "no_game": False, "target_week": 16, "final_week": 17},
+            "lineup": {"team_id": 1, "opponent_id": None, "my_projected": 110.0, "opponent_projected": None,
+                       "win_probability": None, "changes": changes, "decisions": decisions},
+            "value": {"moves": [], "upgrades": [], "depth": same["depth"], "audit": [], "watch": [],
+                      "spares": [], "ros_scraped": "2026-12-18", "top_free_agents": {}},
+            "waivers": {"holes": [], "by_position": {}, "hidden": []},
+            "research": {},
+        }
     return {
         "run_date": "2026-12-18", "generated_at": "2026-12-18T09:00", "week": 16, "team_id": 1,
         "league": {"league_name": "Sample League"}, "teams": {"1": "My Team", "2": "Their Team"},
@@ -216,3 +234,67 @@ def test_reason_text_escapes_player_names():
     r = sample_result()
     r["value"]["upgrades"][0]["add"]["player_name"] = "<b>Evil</b>"
     assert "<b>Evil</b>" not in waivers_html(r, {}) and "&lt;b&gt;Evil&lt;/b&gt;" in waivers_html(r, {})
+
+
+# ---------- playoff bye (2026-12-20): next game's lineup reasons still show ----------
+
+def bye_result():
+    """sample_result() as a week-15 playoff bye: no opponent, every choice aims at week 16."""
+    return sample_result(bye=True)
+
+
+def test_bye_week_do_this_lists_next_games_lineup_changes():
+    html = lineup_html(bye_result())
+    assert "Playoff bye this week" in html
+    assert ("For week 16: Start <b>Samaje Perine</b> over <b>Quinshon Judkins</b> at RB: Quinshon Judkins is "
+            "listed out right now (ESPN: out); check his status before week 16") in html
+    assert "out for week 16" not in html  # week-16 tags aren't out yet: never claim them
+    assert ("For week 16: Watch <b>Jahmyr Gibbs</b>: listed questionable right now (ESPN tag questionable but "
+            "ESPN still projects 18.0); check his status before week 16. If he's ruled out, start Justice Hill.") in html
+    assert html.count("Week 16 projections and injury tags aren't out yet") == 1
+
+
+def test_bye_week_table_gives_reasons_and_backup_plan():
+    html = lineup_html(bye_result())
+    assert ("Move into your lineup in place of Quinshon Judkins: Quinshon Judkins is listed out right now "
+            "(ESPN: out); check his status before week 16") in html
+    assert "Listed questionable right now: if Jahmyr Gibbs is ruled out, start Justice Hill" in html
+
+
+def test_normal_week_wording_is_unchanged():
+    html = lineup_html(sample_result())
+    assert "listed" not in html and "aren't out yet" not in html
+    assert "Move into your lineup in place of Quinshon Judkins: Quinshon Judkins is out for week 16 (ESPN: out)" in html
+
+
+def test_table_note_never_repeats_the_start_lead_for_a_shuffle():
+    r = sample_result()
+    meyers = next(x for x in r["lineup"]["changes"]["start"] if x["name"] == "Jakobi Meyers")
+    meyers["why"] = ("Start Jakobi Meyers in place of Mike Evans as part of a lineup shuffle; "
+                     "your lineup's projected total goes up")
+    html = lineup_html(r)
+    assert ("Move into your lineup in place of Mike Evans: part of a lineup shuffle; your lineup&#x27;s "
+            "projected total goes up") in html
+    assert "Mike Evans: Start Jakobi Meyers" not in html and "Mike Evans: Start" not in html
+
+
+def test_bye_week_shows_no_win_chances_or_close_call_cards():
+    html = lineup_html(bye_result()).lower()
+    assert "chance to win" not in html and "win chance" not in html
+    assert "worth a closer look" not in html and "close, but keep" not in html
+
+
+def test_bye_week_review_ignores_this_weeks_game_locks():
+    """On a bye, this week's kickoffs don't lock anyone for next week's game, and reasons name next week."""
+    from datetime import datetime as dt
+
+    import polars as pl
+
+    from analytics.lineup import team_players
+    rows = pl.DataFrame([{"team_id": 1, "player_id": 7, "player_name": "Mike Evans", "week": 15, "lineup_slot": "BE",
+                          "game_time_local": "2026-12-19T16:30:00", "actual_points_so_far": 12.0}])
+    data = {"upcoming-lineups": rows, "rosters": pl.DataFrame([{"player_id": 7, "eligible_slots": "WR|BE"}])}
+    now = dt(2026, 12, 20, 13, 0)
+    assert team_players(data, 1, now)[0]["locked"]
+    p = team_players(data, 1, now, next_week=16)[0]
+    assert not p["locked"] and p["game_time"] is None and p["week"] == 16 and p["listed_now"]

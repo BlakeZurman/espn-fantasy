@@ -11,28 +11,44 @@ RELIABLE_NOTE = ("\"Reliable\" counts players likely to play this week: 1 if hea
 
 # ---------- lineup ----------
 
-def out_text(p: dict, week=None) -> str:
-    """Why a player can't start: 'Judkins is out for week 16 (ESPN: out)'."""
+def out_text(p: dict, week=None, listed_now: bool = False) -> str:
+    """Why a player can't start: 'Judkins is out for week 16 (ESPN: out)'. `listed_now` (my playoff
+    bye): the tag is today's, not week `week`'s, so say so: 'Judkins is listed out right now (ESPN:
+    out); check his status before week 16'."""
     name, when = p.get("player_name") or p.get("name"), f"week {week}" if week else "this week"
+    why = p.get("availability_reason") or (p.get("injury_status") or "").replace("_", " ").lower()
+    if listed_now and not (p.get("lineup_slot") == "IR" or p.get("slot") == "IR"):
+        status = "on his NFL bye this week" if p.get("on_bye") else "listed out right now" + (f" ({why})" if why else "")
+        return f"{name} is {status}; check his status before {when}"
     if p.get("on_bye"):
         return f"{name} is on bye in {when}"
     if p.get("lineup_slot") == "IR" or p.get("slot") == "IR":
         return f"{name} is on IR"
-    why = p.get("availability_reason") or (p.get("injury_status") or "").replace("_", " ").lower()
     return f"{name} is out for {when}" + (f" ({why})" if why else "")
 
 
-def swap_text(start: dict, bench: dict, flip: float | None, week=None, benched_out: bool = False) -> str:
+def swap_text(start: dict, bench: dict, flip: float | None, week=None, benched_out: bool = False,
+              listed_now: bool = False) -> str:
     """'Start Perine over Judkins: Judkins is out for week 16 (ESPN: out)' or
     'Start X over Y: projected 3.1 more points; Y beats him only 22% of the time'."""
     s, b = start.get("player_name") or start.get("name"), bench.get("player_name") or bench.get("name")
     head = f"Start {s} over {b}"
     if benched_out:
-        return f"{head}: {out_text(bench, week)}"
+        return f"{head}: {out_text(bench, week, listed_now)}"
     gap = (start.get("projected_points") or start.get("projected") or 0) - (
         bench.get("projected_points") or bench.get("projected") or 0)
     tail = f"; {b} beats him only {flip:.0%} of the time" if flip is not None else ""
     return f"{head}: projected {gap:.1f} more points{tail}"
+
+
+def drop_lead(why: str, start: str, replaces: str | None = None) -> str:
+    """A lineup reason without its 'Start X over Y: ' lead, for places that already say who starts:
+    'Start S in place of B as part of a lineup shuffle; ...' -> 'part of a lineup shuffle; ...'."""
+    leads = [f"Start {start} over {replaces}: ", f"Start {start} in place of {replaces} as "] if replaces else []
+    for lead in leads + [f"Start {start}: "]:
+        if why.startswith(lead):
+            return why[len(lead):]
+    return why
 
 
 # ---------- roster moves ----------

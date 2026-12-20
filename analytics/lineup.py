@@ -89,7 +89,10 @@ def volatility(player_weeks: pl.DataFrame, usage_weekly: pl.DataFrame, min_games
     return out
 
 
-def team_players(data: dict, team_id: int, now: datetime, avail: dict | None = None) -> list[dict]:
+def team_players(data: dict, team_id: int, now: datetime, avail: dict | None = None,
+                 next_week: int | None = None) -> list[dict]:
+    """My players with lock state and kickoff. `next_week` (playoff bye, 2026-12-20): the lineup is for
+    that week's game, so this week's kickoffs lock no one and say nothing about who can wait for news."""
     lineup = data["upcoming-lineups"].filter(pl.col("team_id") == team_id)
     eligible = data["rosters"].select("player_id", "eligible_slots")
     rows = lineup.join(eligible, on="player_id", how="left").to_dicts()
@@ -98,15 +101,18 @@ def team_players(data: dict, team_id: int, now: datetime, avail: dict | None = N
         game = datetime.fromisoformat(p["game_time_local"]) if p["game_time_local"] else None
         p["game_time"] = game
         p["locked"] = p["actual_points_so_far"] is not None or (game is not None and game <= now)
+        if next_week is not None:
+            p.update(week=next_week, game_time=None, locked=False, listed_now=True)
         if avail is not None:
             p.update(avail.get(p["player_id"], {"availability": "active", "availability_reason": ""}))
     return rows
 
 
 def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame, vol: dict,
-           close_call: float, now: datetime, avail: dict | None = None) -> dict:
-    """Lineup review for one team: suggested lineup changes and the decisions needing attention."""
-    players = team_players(data, team_id, now, avail)
+           close_call: float, now: datetime, avail: dict | None = None, next_week: int | None = None) -> dict:
+    """Lineup review for one team: suggested lineup changes and the decisions needing attention.
+    `next_week`: my playoff bye, so the review is for that week's game (see team_players)."""
+    players = team_players(data, team_id, now, avail, next_week)
     by_id = {p["player_id"]: p for p in players}
     best = optimal_lineup(players, starting_slots(data["roster-slots"]))
     err_sd = dict(zip(accuracy["position"], accuracy["error_sd"]))
@@ -242,6 +248,7 @@ def lineup_changes(players: list[dict], best: dict[int, str], err_sd: dict) -> d
     by_id = {p["player_id"]: p for p in players}
     points = lambda p: (p["projected_points"] or 0) if available(p) else 0
     week = next((p.get("week") for p in players if p.get("week") is not None), None)
+    listed_now = any(p.get("listed_now") for p in players)  # playoff bye: tags are today's, not `week`'s
     starting = [by_id[pid] for pid, slot in best.items() if not by_id[pid]["is_starter"] and available(by_id[pid])]
     benched = [p for p in players if p["is_starter"] and p["player_id"] not in best]
     replaced = pair_replacements(benched, starting, best)
@@ -256,12 +263,12 @@ def lineup_changes(players: list[dict], best: dict[int, str], err_sd: dict) -> d
 
     def why(b, s):
         if s is None:
-            return out_text(b, week) if not available(b) else f"{b['player_name']} has a lower projection than the players starting instead"
+            return out_text(b, week, listed_now) if not available(b) else f"{b['player_name']} has a lower projection than the players starting instead"
         cross = b["lineup_slot"] not in s["eligible_slots"]
         note = (f"; {s['player_name']} can't play {b['lineup_slot']}, so " + (shift or "others shift")
                 + " to make room") if cross else ""
         if not available(b):
-            return swap_text(s, b, None, week, benched_out=True) + note
+            return swap_text(s, b, None, week, benched_out=True, listed_now=listed_now) + note
         gap = (s["projected_points"] or 0) - (b["projected_points"] or 0)
         if gap < 0:  # a shuffle where the pair alone looks worse: never print a negative gap
             return (f"Start {s['player_name']} in place of {b['player_name']} as part of a lineup shuffle"

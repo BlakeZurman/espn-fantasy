@@ -80,3 +80,24 @@ Earlier decisions (2026-10-27 to 2026-11-17) are listed at the end of [PLAN.md](
   season-over page and the workflow's self-disable are unchanged. `state/alerted-upgrades.txt` and
   `state/season-over.txt` are no longer read or written. The `GMAIL_USER`, `GMAIL_APP_PASSWORD` and
   `REPORT_TO` repo secrets are now unused (the owner removes them).
+
+## 2026-12-20: bye weeks show next game's lineup reasons
+
+- **Decision:** amends the 2026-12-15 bye entry. On my playoff bye the lineup page now shows next
+  week's lineup changes and backup plans in "Do this", labelled "For week N:" ("For week 16: Start
+  Perine over Judkins at RB: Judkins is listed out right now (ESPN: out); check his status before
+  week 16"). Uncertain starters say "listed questionable right now". The lineup table adds the
+  reason after "in place of X" (every week), without repeating the "Start X ..." lead. On a bye the
+  review ignores this week's kickoffs (no locks, no "can wait for news" timing). Close-call cards
+  and win chances stay hidden.
+- **Why:** the bye page showed only "Injuries to follow", with no reason Perine replaced Judkins
+  and no "if Gibbs is ruled out, start X". The report gated all lineup lines on "my team plays this
+  week"; and this week's game locks kept bench players from being named as backups.
+- **Alternatives considered:** keep hiding lineup lines on a bye (the owner can't see why a swap
+  is suggested); extracting next week's ESPN projections (better numbers, but a new extract call;
+  left for later).
+- **Effect:** bye-week pages gain the swap, bench and watch lines, plus one note that next week's
+  projections and injury tags aren't out yet. Limit: on a bye the advice uses today's ESPN injury
+  tags and this week's projections and matchups, and the wording says so ("listed ... right now").
+  No win-probability text. Normal weeks change only in the table note, which now carries the swap
+  reason too.

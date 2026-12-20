@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 EASTERN = ZoneInfo("America/New_York")
 
-from analytics.reasons import RELIABLE_NOTE, move_why, move_why_list
+from analytics.reasons import RELIABLE_NOTE, drop_lead, move_why, move_why_list
 from extract import ROOT, load_config
 
 # Apple-like palette. Color is reserved for status so it always means something:
@@ -176,10 +176,12 @@ def footer(r) -> str:
 
 # ---------- lineup report ----------
 
-def slot_status(d, moving_in, detail: bool = False) -> tuple[str, str]:
+def slot_status(d, moving_in, detail: bool = False, why: dict | None = None,
+                listed_now: bool = False) -> tuple[str, str]:
     """(good | watch | act, short note) for one starting slot. `moving_in` is a set of names, or a
-    dict name -> who he replaces (None if nobody). `detail` adds the reason (lineup table); the
-    decision card's pill keeps the short note."""
+    dict name -> who he replaces (None if nobody). `detail` adds the reason (lineup table), from
+    `why` (name -> reason) for a player moving in; the decision card's pill keeps the short note.
+    `listed_now` (playoff bye): injury tags are today's, not next week's."""
     s, a = d["starter"], d["alternative"]
     if s.get("on_bye"):
         return "act", f"On bye: pick up a {slot_label(d['slot'])}" if not a else "On bye"
@@ -188,18 +190,27 @@ def slot_status(d, moving_in, detail: bool = False) -> tuple[str, str]:
         return "act", (f"Out ({why}) and no healthy bench player fits this slot" if detail and why else "Out")
     if s["name"] in moving_in:
         replaces = moving_in.get(s["name"]) if isinstance(moving_in, dict) else None
-        return "act", "Move into your lineup" + (f" in place of {replaces}" if detail and replaces else "")
+        reason = (why or {}).get(s["name"]) if detail else None
+        return "act", ("Move into your lineup" + (f" in place of {replaces}" if detail and replaces else "")
+                       + (f": {reason}" if reason else ""))
     if any(f.startswith("starter has no ESPN projection") for f in d["flags"]):
         return "act", "No projection"
     if s.get("availability") == "uncertain":
         if detail and a and d.get("commit"):
             return "watch", f"Status uncertain: decide before {a['name']}'s game locks (see Do this)"
         if detail and a:
-            return "watch", f"Status uncertain: if {s['name']} is ruled out, start {a['name']}"
+            lead = f"Listed {tag_word(s)} right now" if listed_now else "Status uncertain"
+            return "watch", f"{lead}: if {s['name']} is ruled out, start {a['name']}"
         return "watch", "Status uncertain"
     if d["needs_attention"]:
         return "watch", "Close call"
     return "good", ""
+
+
+def tag_word(c) -> str:
+    """'questionable' / 'doubtful' from the ESPN tag, else 'uncertain'."""
+    tag = (c.get("injury_status") or "").lower()
+    return tag if tag in ("questionable", "doubtful") else "uncertain"
 
 
 def stat_rows(c) -> str:
@@ -375,6 +386,10 @@ def lineup_html(r, **page_opts) -> str:
         body = (f'<div style="text-align:center;font-size:34px;font-weight:700;letter-spacing:-1px">'
                 f'{num(lu["my_projected"])}</div>'
                 f'<div style="text-align:center;margin-top:8px">{pill(headline, "good" if ph.get("bye") else None)}</div>')
+        if ph.get("bye"):
+            body += p(f"Week {ph['target_week']} projections and injury tags aren't out yet, so the lineup advice "
+                      f"below uses today's ESPN injury tags and this week's projections.", MUTED, 13,
+                      margin="10px 0 0")
     else:
         opp = teams.get(str(lu["opponent_id"]), f"team {lu['opponent_id']}")
         win_kind = "good" if win >= 0.55 else "watch" if win >= 0.45 else "act"
@@ -393,8 +408,14 @@ def lineup_html(r, **page_opts) -> str:
     dropped = {m["drop"]["player_name"] for m in moves if m.get("drop")}
     todo = []
     plays = not ph.get("bye") and not ph.get("no_game")
+    # On my playoff bye the lineup changes are for next week's game (2026-12-20): show them, labelled.
+    # Close-call cards stay hidden (`plays`): there's no opponent, so no win chance to compare.
+    sets_lineup = plays or ph.get("bye")
+    when = f"For week {ph.get('target_week')}: " if ph.get("bye") else ""
     ch = lu["changes"]
-    if plays:
+    # A start reason begins "Start X over Y: "; the table and the bold Do-this head say that, so keep the rest.
+    start_why = {s["name"]: drop_lead(s.get("why") or "", s["name"], s.get("replaces")) for s in ch["start"]}
+    if sets_lineup:
         # One line per swap: "Start Perine at RB in place of Judkins. Start Perine over Judkins: Judkins is out ...".
         # A benched player who is also being dropped keeps his reason on the start line; the drop line covers him.
         paired = set()
@@ -402,20 +423,19 @@ def lineup_html(r, **page_opts) -> str:
             rep_ = s.get("replaces")
             head = (f"Start <b>{e(s['name'])}</b> over <b>{e(rep_)}</b> at {e(slot_label(s['slot']))}"
                     if rep_ else f"Start <b>{e(s['name'])}</b> at {e(slot_label(s['slot']))}")
-            # The reason already starts "Start X over Y: "; the bold head says that, so keep only the part after it.
-            tail = (s.get("why") or "").split(": ", 1)[-1]
-            todo.append(("act", head + (f": {e(tail)}" if tail else f" &middot; {num(s['projected'])} proj")))
+            tail = start_why[s["name"]]
+            todo.append(("act", when + head + (f": {e(tail)}" if tail else f" &middot; {num(s['projected'])} proj")))
             paired.add(rep_)
         for b in ch["bench"]:
             if b["name"] in dropped or b["name"] in paired:
                 continue  # covered by the drop line or the start line above
             why = b.get("why") or b["reason"]
-            todo.append(("act", f"Bench <b>{e(b['name'])}</b>" + (f" &middot; {e(why)}" if why else "")))
+            todo.append(("act", f"{when}Bench <b>{e(b['name'])}</b>" + (f" &middot; {e(why)}" if why else "")))
     for m in moves:
         kind, text = (make_room_todo(m) if m["kind"] == "hole" else upgrade_todo(m) if m["kind"] == "upgrade"
                       else balance_todo(m))
         todo.append((kind, text + research_inline(found(res, (m.get("add") or {}).get("player_id")), (m.get("add") or {}).get("player_name"))))
-    if plays:
+    if sets_lineup:
         for d in lu["decisions"]:
             s, c = d["starter"], d.get("commit")
             if c and d["alternative"]:
@@ -426,16 +446,20 @@ def lineup_html(r, **page_opts) -> str:
                 odds = ((pct(c["swap_win"]), pct(c["keep_win"]), "win chance") if "swap_win" in c and c.get("keep_win") is not None
                         else (num(c.get("swap_pts")), num(c.get("keep_pts")), "expected points"))
                 if d["lean"] == a["name"]:
-                    todo.append(("act", f"Start <b>{e(a['name'])}</b> over <b>{e(s['name'])}</b> at {slot}: {timing} "
+                    todo.append(("act", f"{when}Start <b>{e(a['name'])}</b> over <b>{e(s['name'])}</b> at {slot}: {timing} "
                                         f"{odds[2].capitalize()} {odds[0]} vs {odds[1]}."))
                 else:
-                    todo.append(("watch", f"Keep <b>{e(s['name'])}</b> at {slot}: {timing} Still the better bet: "
+                    todo.append(("watch", f"{when}Keep <b>{e(s['name'])}</b> at {slot}: {timing} Still the better bet: "
                                           f"{odds[2]} {odds[1]} vs {odds[0]} with {e(a['name'])}. "
                                           f"If news before {e(c['backup_kickoff'])} says he's out, start {e(a['name'])}."))
             elif s.get("availability") == "uncertain":
-                backup = (f" If he's ruled out, start {e(d['alternative']['name'])} (his game is at the same time or later)."
+                # On a bye next week's kickoff order isn't known yet, so don't promise the backup plays later.
+                later = "" if ph.get("bye") else " (his game is at the same time or later)"
+                backup = (f" If he's ruled out, start {e(d['alternative']['name'])}{later}."
                           if d["alternative"] else " No healthy backup on your bench fits his slot.")
-                todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"
+                status = (f"listed {tag_word(s)} right now ({e(s['availability_reason'])}); check his status before "
+                          f"week {ph.get('target_week')}" if ph.get("bye") else e(s["availability_reason"]))
+                todo.append(("watch", f"{when}Watch <b>{e(s['name'])}</b>: {status}.{backup}"
                                       + research_inline(found(res, s.get("player_id")), s["name"])))
     else:
         hurt = [d["starter"] for d in lu["decisions"] if d["starter"].get("availability") == "uncertain"]
@@ -461,7 +485,7 @@ def lineup_html(r, **page_opts) -> str:
     moving_in = {s["name"]: s.get("replaces") for s in ch["start"]}
     rows = []
     for d in sorted(lu["decisions"], key=lambda d: (slot_order(d["slot"]), -(d["starter"]["projected"] or 0))):
-        kind, note = slot_status(d, moving_in, detail=True)
+        kind, note = slot_status(d, moving_in, detail=True, why=start_why, listed_now=bool(ph.get("bye")))
         name = f'<div style="font-weight:600">{e(d["starter"]["name"])}</div>'
         if note:
             name += f'<div style="font-size:12px;color:{STATUS[kind][0]}">{e(note)}</div>'
