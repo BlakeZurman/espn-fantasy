@@ -79,15 +79,14 @@ same news item twice; it is flagged as a duplicate key and kept.
 | `analysis-waiver-candidates.csv` | Every free agent (key `player_id`) with usage, `value`, `gain_over_my_weakest` and hidden-value flags |
 
 `report.py --type lineup|waivers|drops` renders `analysis.json` to `report-<type>.html`
-(email-safe HTML: inline styles, no scripts).
+(self-contained HTML: inline styles, no scripts).
 
 Lineup cards carry `availability` (out / uncertain / active), `availability_reason`, and the
 newest injury headline since the player's last game (`injury_news`, `injury_news_published`).
 ESPN's `injury_status` alone is not used to bench a player: early in the week it is usually
 the previous game's designation.
 
-`pipeline.py` also writes `email-<type>.eml` when email isn't configured or on `--dry-run`, and
-keeps roster snapshots in `state/rosters/` (git-ignored; carried between GitHub runs by cache).
+`pipeline.py` keeps roster snapshots in `state/rosters/` (git-ignored; carried between GitHub runs by cache).
 
 `value` = recent expected fantasy points (xFP) for QB/RB/WR/TE, ESPN's week projection for K
 and D/ST. Hidden value = low owned and (usage beating production, rising role, or a teammate

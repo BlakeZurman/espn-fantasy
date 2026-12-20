@@ -62,3 +62,21 @@ Earlier decisions (2026-10-27 to 2026-11-17) are listed at the end of [PLAN.md](
 - **Effect:** the 2026-12-20 roster gets no moves (old code: add Keenan Allen, drop Judkins). Hole
   fills can now come back with "no safe drop" more often, leaving the pick to the owner. 17 logic
   checks in `tests/test_logic_checks.py`; on the old code 9 of them failed.
+
+## 2026-12-20: email turned off
+
+- **Decision:** the app sends no email at all. `notify.py` (the Gmail sender) is deleted, and
+  `pipeline.py` no longer has the upgrade alert, the on-demand report emails (`--job manual
+  --reports`) or the one-time "season complete" email. The workflow no longer passes the Gmail
+  secrets to the run. Its `email` input stays, with the single choice `none`, and is ignored.
+- **Why:** owner's request ("disable the email function altogether"); the site is where the reports
+  are read. The `email` input stays because the Cloudflare Worker dispatches with `email: none`, and
+  GitHub rejects a dispatch that sends an input the workflow doesn't declare.
+- **Alternatives considered:** a config switch that turns email off but keeps the code (rejected:
+  the owner asked for it gone, and a switch can be flipped back by accident); removing the `email`
+  input and the Worker's `inputs` together (works, but needs a Worker redeploy at the same moment;
+  left as an optional later cleanup).
+- **Effect:** scheduled and manual runs refresh the site exactly as before and email nothing. The
+  season-over page and the workflow's self-disable are unchanged. `state/alerted-upgrades.txt` and
+  `state/season-over.txt` are no longer read or written. The `GMAIL_USER`, `GMAIL_APP_PASSWORD` and
+  `REPORT_TO` repo secrets are now unused (the owner removes them).

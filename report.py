@@ -1,10 +1,10 @@
-"""Render analysis.json as a phone-readable HTML email.
+"""Render analysis.json as phone-readable HTML pages (the website wraps them; email is off).
 
 Usage:
     python report.py --type lineup|waivers|drops [--date YYYY-MM-DD] [--no-news]
 
-Writes output/<date>-report-<type>.html. HTML is email-safe: inline styles, tables for
-layout, no scripts or external assets. The waivers report fetches ESPN news and TD odds for
+Writes output/<date>-report-<type>.html: inline styles, tables for layout, no scripts or
+external assets (kept from when the pages were also emailed). The waivers report fetches ESPN news and TD odds for
 the shortlisted free agents unless --no-news is given (one ESPN call per player).
 """
 
@@ -95,8 +95,8 @@ def page(title, subtitle, body, nav: str = "", web: bool = False) -> str:
     (no search indexing)."""
     web_head = '<meta name="robots" content="noindex,nofollow">' if web else ""
     # On the web, keep the title 44px below the iPhone's safe area: the top band of the screen blurs what's
-    # behind it (shared rule: C:\dev\ios-web-style\STYLE.md section 4). Email clients ignore env(), so the
-    # email keeps its plain 20px.
+    # behind it (shared rule: C:\dev\ios-web-style\STYLE.md section 4). The non-web page (the local
+    # report file) keeps its plain 20px.
     viewport = "width=device-width,initial-scale=1" + (",viewport-fit=cover" if web else "")
     outer_pad = "calc(env(safe-area-inset-top,0px) + 44px) 12px 20px" if web else "20px 12px"
     return f"""<!doctype html>

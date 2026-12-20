@@ -1,16 +1,18 @@
 name: Fantasy reports
 
-# Refreshes the public site (BlakeZurman/espn-fantasy-site, served by GitHub Pages) and emails
-# only new waiver upgrades (a free agent the experts rank clearly above one of my bench players).
+# Refreshes the public site (BlakeZurman/espn-fantasy-site, served by GitHub Pages). Sends no
+# email: email was turned off on 2026-12-20 (docs/DECISIONS.md).
 # No GitHub schedule: it skipped and delayed runs by hours. The Cloudflare Worker in scheduler/
 # starts this workflow (email: none) at the Eastern times listed in scheduler/worker.mjs.
 on:
   workflow_dispatch:
     inputs:
+      # Deprecated and ignored. Kept only because scheduler/worker.mjs still sends email: none,
+      # and GitHub rejects a dispatch that sends an input the workflow doesn't declare.
       email:
-        description: Also email a report (the site always refreshes)
+        description: Ignored (email is turned off)
         type: choice
-        options: [none, lineup, waivers, drops, "lineup waivers drops"]
+        options: [none]
         default: none
 
 concurrency:
@@ -44,29 +46,17 @@ jobs:
       # SDK needs. pip warns about the pin, but espn-api works with the newer idna (checked 2026-12-15).
       - run: pip install -r requirements-research.txt
 
-      # Roster snapshots (drop monitor) and drops already emailed carry over between runs.
+      # Roster snapshots (drop monitor) carry over between runs.
       - uses: actions/cache/restore@v6
         with:
           path: state
           key: state-${{ github.run_id }}
           restore-keys: state-
 
-      - name: Pick job
-        id: job
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.email }}" != "none" ]; then
-            echo "args=--job manual --reports ${{ inputs.email }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "args=--job refresh" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Run pipeline
         id: pipeline
-        run: python pipeline.py ${{ steps.job.outputs.args }}
+        run: python pipeline.py --job refresh
         env:
-          GMAIL_USER: ${{ secrets.GMAIL_USER }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          REPORT_TO: ${{ secrets.REPORT_TO }}
           # The research agent's key; the SDK reads it as ANTHROPIC_API_KEY.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_FANTASY_API_KEY }}
 
@@ -88,7 +78,7 @@ jobs:
           path: state
           key: state-${{ github.run_id }}
 
-      # After the final week, pipeline.py sends one "season complete" email and reports
+      # After the final week, pipeline.py shows a "season complete" page and reports
       # season_over; this turns the schedule off until it's re-enabled next season.
       - name: Turn off schedule after the season
         if: steps.pipeline.outputs.season_over == 'true'

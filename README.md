@@ -37,16 +37,17 @@ runs by hours. Times are Eastern and follow daylight saving:
 
 | When | What happens |
 |---|---|
-| Every hour, 7 AM-11 PM | Site refreshes; a new waiver upgrade is emailed once |
+| Every hour, 7 AM-11 PM | Site refreshes |
 | Sunday every 15 min, 11 AM-1 PM | Extra refreshes for inactives before the 1 PM games |
 | Monday and Thursday every 15 min, 7-8:15 PM | Extra refreshes before the 8:15 PM night games |
-| Actions > Fantasy reports > Run workflow | Refresh now; optionally also email a report |
+| Actions > Fantasy reports > Run workflow | Refresh now |
+
+Nothing is emailed: email was turned off on 2026-12-20 (`docs/DECISIONS.md`). The workflow's
+`email` input is ignored and only kept so the Worker's dispatch is still accepted.
 
 Secrets in this repo (Settings > Secrets and variables > Actions):
 - `SITE_TOKEN`: fine-grained personal access token, repository access **only**
   `BlakeZurman/espn-fantasy-site`, permission Contents: Read and write.
-- `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `REPORT_TO`: for upgrade alerts and on-demand emails
-  (Gmail app password: Google Account > Security > 2-Step Verification > App passwords).
 
 Without `SITE_TOKEN` the runs still work; pages are saved as run artifacts instead of published.
 
@@ -75,7 +76,7 @@ whenever it changes; the schedule lives in `scheduler/worker.mjs`, checked by `s
   Actions > Deploy scheduler > Run workflow.
 - `CLOUDFLARE_API_TOKEN` ("Edit Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`.
 
-**End of season:** the first run after the final fantasy week sends one "season complete" email,
-switches the site to a "season complete" page, and disables the workflow (the Worker keeps firing
-but GitHub refuses to start a disabled workflow, so nothing runs). Next season: change `season` in `config.toml`, push, then Actions >
+**End of season:** the first run after the final fantasy week switches the site to a "season
+complete" page, and disables the workflow (the Worker keeps firing but GitHub refuses to start a
+disabled workflow, so nothing runs). Next season: change `season` in `config.toml`, push, then Actions >
 Fantasy reports > Enable workflow (and delete the old `state-...` cache under Actions > Caches).

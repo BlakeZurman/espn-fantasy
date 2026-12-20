@@ -2,6 +2,9 @@
 
 ## Recommendation: scheduled email report, not an app
 
+> **2026-12-20: email is turned off completely.** The site is the only output; the email notes
+> below are history. See `docs/DECISIONS.md` and `docs/2026-12-20-email-off.md`.
+
 You make two decisions a week, at predictable times: waivers (Tuesday/Wednesday) and lineup
 (Thursday/Sunday). A report that arrives when each decision is due beats an app you have to
 remember to open, and it needs no hosting, login, or UI maintenance.
