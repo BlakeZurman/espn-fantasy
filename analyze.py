@@ -15,6 +15,7 @@ import polars as pl
 
 from analytics import accuracy, availability, drops, lineup, roster_plan, value, waivers
 from analytics.data import load_run, load_snapshot, run_dates
+from analytics.reasons import move_why
 from analytics.usage import usage_summary, usage_weekly
 from extract import ROOT, load_config
 
@@ -131,7 +132,8 @@ def move_text(m: dict) -> str:
     how = (f"drop {m['drop']['player_name']} ({m['drop']['ros_label']}, {m['drop']['tier']})" if m.get("drop")
            else f"move {m['ir_move']['player_name']} to IR" if m.get("ir_move") else m.get("room") or "no safe drop")
     opt = "" if m.get("worth_it") else " (optional)"
-    return f"{m['kind']} week {m['week']} {m['position']}: add {add}; {how}{opt}"
+    why = move_why(m) if m.get("add") and m.get("drop") else ""
+    return f"{m['kind']} week {m['week']} {m['position']}: add {add}; {how}{opt}" + (f". {why}" if why else "")
 
 
 def print_summary(r: dict) -> None:

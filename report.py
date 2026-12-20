@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 EASTERN = ZoneInfo("America/New_York")
 
+from analytics.reasons import RELIABLE_NOTE, move_why, move_why_list
 from extract import ROOT, load_config
 
 # Apple-like palette. Color is reserved for status so it always means something:
@@ -175,18 +176,26 @@ def footer(r) -> str:
 
 # ---------- lineup report ----------
 
-def slot_status(d, moving_in: set[str]) -> tuple[str, str]:
-    """(good | watch | act, short note) for one starting slot."""
-    s = d["starter"]
+def slot_status(d, moving_in, detail: bool = False) -> tuple[str, str]:
+    """(good | watch | act, short note) for one starting slot. `moving_in` is a set of names, or a
+    dict name -> who he replaces (None if nobody). `detail` adds the reason (lineup table); the
+    decision card's pill keeps the short note."""
+    s, a = d["starter"], d["alternative"]
     if s.get("on_bye"):
-        return "act", f"On bye: pick up a {slot_label(d['slot'])}" if not d["alternative"] else "On bye"
+        return "act", f"On bye: pick up a {slot_label(d['slot'])}" if not a else "On bye"
     if s.get("availability") == "out":
-        return "act", "Out"
+        why = s.get("availability_reason")
+        return "act", (f"Out ({why}) and no healthy bench player fits this slot" if detail and why else "Out")
     if s["name"] in moving_in:
-        return "act", "Move into your lineup"
+        replaces = moving_in.get(s["name"]) if isinstance(moving_in, dict) else None
+        return "act", "Move into your lineup" + (f" in place of {replaces}" if detail and replaces else "")
     if any(f.startswith("starter has no ESPN projection") for f in d["flags"]):
         return "act", "No projection"
     if s.get("availability") == "uncertain":
+        if detail and a and d.get("commit"):
+            return "watch", f"Status uncertain: decide before {a['name']}'s game locks (see Do this)"
+        if detail and a:
+            return "watch", f"Status uncertain: if {s['name']} is ruled out, start {a['name']}"
         return "watch", "Status uncertain"
     if d["needs_attention"]:
         return "watch", "Close call"
@@ -304,7 +313,7 @@ def room_text(m) -> str:
         d = m["drop"]
         why = ("out long-term" if d["injury_status"] in ("INJURY_RESERVE", "SUSPENSION")
                else f"a spare {d['position']}: you only start one" if d.get("spare")
-               else "your lowest-valued bench player by expert rest-of-season rank")
+               else "the bench player you can best spare: lowest expert tier, at the position with the most extra players")
         return f"drop <b>{e(d['player_name'])}</b> ({e(d['ros_label'])}, {e(why)})"
     return "no one on your bench is safe to drop: every bench player is a starter-level asset or needed soon"
 
@@ -327,13 +336,14 @@ def make_room_todo(m) -> tuple[str, str]:
     when = f" for week {m['week']} only" if m.get("stream") else ""
     after = (f" Drop him again once {e(m['regular'])} is back: you only start one {slot}, and a "
              f"comparable one is always on waivers." if m.get("stream") else "")
+    why = f" {e(move_why(m))}" if m["room"] == "drop" else ""
     return ("act" if m["worth_it"] else "watch",
-            f"{lead} <b>{e(a['player_name'])}</b> at {slot}{when}{alt}; {room_text(m)}. {win}{note}{after}")
+            f"{lead} <b>{e(a['player_name'])}</b> at {slot}{when}{alt}; {room_text(m)}. {win}{note}{after}{why}")
 
 
 def upgrade_todo(m) -> tuple[str, str]:
     return ("act", f"Waiver upgrade: add <b>{e(m['add']['player_name'])}</b> ({e(m['add_label'])}), "
-                   f"drop <b>{e(m['drop']['player_name'])}</b> ({e(m['drop_label'])}). "
+                   f"drop <b>{e(m['drop']['player_name'])}</b> ({e(m['drop_label'])}). {e(move_why(m))} "
                    f'<a href="waivers.html" style="color:{ACCENT};text-decoration:none">Details</a>')
 
 
@@ -349,10 +359,11 @@ def balance_todo(m) -> tuple[str, str]:
     else:
         room = room_text(m)
     depth = f"You have {m['reliable']:g} reliable {pos}s counting questionable players at 71%; the target is {m['target']:g}."
+    why = f" {e(move_why(m))}" if m["room"] == "drop" else ""
     if m["worth_it"]:
-        return ("act", f"Add depth: <b>{e(a['player_name'])}</b> ({e(m['add_label'])}) at {pos}; {room}. {depth}")
+        return ("act", f"Add depth: <b>{e(a['player_name'])}</b> ({e(m['add_label'])}) at {pos}; {room}. {depth}{why}")
     return ("watch", f"Worth considering: add <b>{e(a['player_name'])}</b> ({e(m['add_label'])}) as {pos} cover; "
-                     f"{room}. {depth} In the playoffs a bench player who won't start scores nothing.")
+                     f"{room}. {depth} In the playoffs a bench player who won't start scores nothing.{why}")
 
 
 def lineup_html(r, **page_opts) -> str:
@@ -384,13 +395,22 @@ def lineup_html(r, **page_opts) -> str:
     plays = not ph.get("bye") and not ph.get("no_game")
     ch = lu["changes"]
     if plays:
-        for b in ch["bench"]:
-            if b["name"] in dropped:
-                continue  # the drop line below covers him: "bench X" then "drop X" says the same thing twice
-            why = f" &middot; {e(b['reason'])}" if b["reason"] else ""
-            todo.append(("act", f"Bench <b>{e(b['name'])}</b>{why}"))
+        # One line per swap: "Start Perine at RB in place of Judkins. Start Perine over Judkins: Judkins is out ...".
+        # A benched player who is also being dropped keeps his reason on the start line; the drop line covers him.
+        paired = set()
         for s in ch["start"]:
-            todo.append(("act", f"Start <b>{e(s['name'])}</b> at {e(slot_label(s['slot']))} &middot; {num(s['projected'])} proj"))
+            rep_ = s.get("replaces")
+            head = (f"Start <b>{e(s['name'])}</b> over <b>{e(rep_)}</b> at {e(slot_label(s['slot']))}"
+                    if rep_ else f"Start <b>{e(s['name'])}</b> at {e(slot_label(s['slot']))}")
+            # The reason already starts "Start X over Y: "; the bold head says that, so keep only the part after it.
+            tail = (s.get("why") or "").split(": ", 1)[-1]
+            todo.append(("act", head + (f": {e(tail)}" if tail else f" &middot; {num(s['projected'])} proj")))
+            paired.add(rep_)
+        for b in ch["bench"]:
+            if b["name"] in dropped or b["name"] in paired:
+                continue  # covered by the drop line or the start line above
+            why = b.get("why") or b["reason"]
+            todo.append(("act", f"Bench <b>{e(b['name'])}</b>" + (f" &middot; {e(why)}" if why else "")))
     for m in moves:
         kind, text = (make_room_todo(m) if m["kind"] == "hole" else upgrade_todo(m) if m["kind"] == "upgrade"
                       else balance_todo(m))
@@ -413,7 +433,8 @@ def lineup_html(r, **page_opts) -> str:
                                           f"{odds[2]} {odds[1]} vs {odds[0]} with {e(a['name'])}. "
                                           f"If news before {e(c['backup_kickoff'])} says he's out, start {e(a['name'])}."))
             elif s.get("availability") == "uncertain":
-                backup = f" Backup: {e(d['alternative']['name'])}." if d["alternative"] else ""
+                backup = (f" If he's ruled out, start {e(d['alternative']['name'])} (his game is at the same time or later)."
+                          if d["alternative"] else " No healthy backup on your bench fits his slot.")
                 todo.append(("watch", f"Watch <b>{e(s['name'])}</b>: {e(s['availability_reason'])}.{backup}"
                                       + research_inline(found(res, s.get("player_id")), s["name"])))
     else:
@@ -437,10 +458,10 @@ def lineup_html(r, **page_opts) -> str:
         body += box(p("Near coin flips on paper, but switching would lower your chance to win.", MUTED, 13) +
                     "".join(p(e(n[0].upper() + n[1:]), INK, 14, margin="0 0 4px") for n in notes))
 
-    moving_in = {s["name"] for s in ch["start"]}
+    moving_in = {s["name"]: s.get("replaces") for s in ch["start"]}
     rows = []
     for d in sorted(lu["decisions"], key=lambda d: (slot_order(d["slot"]), -(d["starter"]["projected"] or 0))):
-        kind, note = slot_status(d, moving_in)
+        kind, note = slot_status(d, moving_in, detail=True)
         name = f'<div style="font-weight:600">{e(d["starter"]["name"])}</div>'
         if note:
             name += f'<div style="font-size:12px;color:{STATUS[kind][0]}">{e(note)}</div>'
@@ -474,7 +495,7 @@ def upgrade_card(u, extra, res: dict | None = None) -> str:
     a, d = u["add"], u["drop"]
     news = extra.get(a["player_id"], {})
     gap_text = (f"Experts rank him {u['gap']:.0f} spots higher overall for the rest of the season"
-                if u["compared_on"] == "overall" else f"Experts rank him {u['gap']:.0f} spots higher at {e(a['position'])}")
+                if u["compared_on"] == "overall" else f"Experts rank him {u['gap']:.0f} spots higher at {a['position']}")
     facts = [f"{num(a['percent_owned'], 0)}% owned on ESPN"]
     if a.get("xfp_recent") is not None:
         facts.append(f"usage worth {num(a['xfp_recent'])} pts/game")
@@ -493,6 +514,8 @@ def upgrade_card(u, extra, res: dict | None = None) -> str:
     body = (f'<table role="presentation" style="width:100%;border-collapse:separate;border-spacing:0"><tr>'
             f'{side("good", "Add", a, u["add_label"])}{side("act", "Drop", d, u["drop_label"])}</tr></table>'
             + p(e(gap_text) + ".", INK, 14, 600, "10px 0 4px")
+            + "".join(p(e(line), INK, 13, margin="0 0 3px") for line in move_why_list(u))
+            + (p(e(RELIABLE_NOTE), FAINT, 11, margin="0 0 6px") if u.get("depth_effect") else "")
             + p(" &middot; ".join(facts), MUTED, 13, margin="0 0 2px"))
     if u.get("dropped_by"):
         body += p(f"Dropped by {e(u['dropped_by'])} since the last snapshot: move before someone else does.",
@@ -509,7 +532,9 @@ def waivers_html(r, extra, **page_opts) -> str:
     body = p(f"Ranks are FantasyPros expert consensus for the rest of the season (updated {e(v['ros_scraped'])}). "
              f"A free agent shows up here only if the experts rank him clearly above a player you can safely drop: "
              f"not this week's starters, not a backup for a questionable starter, and not if it leaves a "
-             f"position short.",
+             f"position short. Swapping one position for another (say an RB for a WR) is suggested only "
+             f"when the position you drop from keeps a spare and you aren't already overloaded at the new "
+             f"one. Each card says why this add, why this drop, and what it does to your depth.",
              MUTED, 13, margin="0 0 4px")
 
     body += h2("Upgrades")

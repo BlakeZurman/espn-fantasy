@@ -215,6 +215,17 @@ Built (plan: `docs/2026-12-15-roster-logic-and-research-agent.md`, research:
 - Tests: scenario tests (`tests/test_roster_plan.py`), a 1,500-roster property test
   (`tests/test_properties.py`, Hypothesis) and a regression test on the 2026-12-15 extract.
 
+### Logic checks and plain reasons (2026-12-20)
+Trigger: the app said to drop RB Quinshon Judkins for WR Keenan Allen on overall rank alone while
+RB was short and WR deep. Plan: `docs/2026-12-20-logic-checks-and-reasons.md`; results and expert
+sources: `docs/2026-12-20-logic-audit.md`.
+- `tests/test_logic_checks.py`: 17 plain-rule checks (rules A-H), including the real week-16 roster.
+- `analytics/roster_plan.py`: cross-position swaps need a spare at the dropped position and no
+  surplus at the added one; no drop lowers a position already short; short-term-out players count
+  as rest-of-season depth.
+- `analytics/reasons.py`, `report.py`, `analytics/lineup.py`, `analyze.py`: every add/drop and lineup
+  change says why, with ranks and depth before and after.
+
 ## Status (2026-10-27): done for now
 Everything above is built, tested (46 tests) and running on schedule.
 
@@ -235,3 +246,4 @@ Everything above is built, tested (46 tests) and running on schedule.
   an optional research agent adds source-linked news reads to cards, and lineup and moves stay
   plain Python (docs/DECISIONS.md). The agent is currently off (2026-12-15).
 - Roster moves come from one engine with depth targets (decided 2026-12-15; see docs/DECISIONS.md).
+- Cross-position swaps need positional need, and every move explains itself (decided 2026-12-20; see docs/DECISIONS.md).

@@ -40,3 +40,25 @@ Earlier decisions (2026-10-27 to 2026-11-17) are listed at the end of [PLAN.md](
 - **Decision:** with no opponent in the first playoff round, the week is a bye and moves aim at
   next week. In a later round it's "no game". Lineup choices then compare projected points.
 - **Why:** the app showed "team None, 100% chance to win", which made every close call "100% vs 100%".
+
+## 2026-12-20: position need decides cross-position swaps; every move explains itself
+
+- **Decision:** a waiver upgrade first looks for a drop at the added player's own position (same
+  25-spot overall rule as before). A swap across RB/WR/TE is allowed only when the dropped position
+  keeps a spare after the swap (this week and rest of season), the added position isn't already in
+  surplus, and the flex target stays met. No drop (hole fill, upgrade or depth swap) may lower a
+  position that is already below its target unless the add is at that same position. A player out
+  for a week or two (not IR) still counts as depth for the rest of the season. Every move and lineup
+  change now carries a plain "why" (ranks, and depth before and after for both positions).
+- **Why:** on 2026-12-20 the app said to drop RB Quinshon Judkins (RB32, #113) for WR Keenan Allen
+  (WR40, #78) while RB was short (2.71 of 3) and WR had 6.71 for 3. Judkins was out for week 16, so
+  he counted 0 and the depth check let him go, and the overall-rank gap decided the rest. The
+  2026-12-15 entry had already rejected overall-rank swaps across positions, but the code still did
+  them. Experts compare across positions by need and value over replacement, not by overall rank,
+  and say RB depth matters most in the playoffs (`docs/2026-12-20-logic-audit.md`).
+- **Alternatives considered:** banning cross-position swaps outright (would also block "drop my 7th
+  WR for a needed RB"); moving to projected points over replacement (better, but a bigger change,
+  left for later); changing the 25-spot threshold (out of scope, would move many recommendations).
+- **Effect:** the 2026-12-20 roster gets no moves (old code: add Keenan Allen, drop Judkins). Hole
+  fills can now come back with "no safe drop" more often, leaving the pick to the owner. 17 logic
+  checks in `tests/test_logic_checks.py`; on the old code 9 of them failed.

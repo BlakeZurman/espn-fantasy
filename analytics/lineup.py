@@ -16,6 +16,7 @@ import polars as pl
 
 from analytics.availability import can_wait, final_report_due, play_probability
 from analytics.data import UNAVAILABLE
+from analytics.reasons import out_text, swap_text
 
 BENCH = {"BE", "IR"}
 DEFAULT_SD = 7.0  # fallback weekly SD when a player has too little history
@@ -125,15 +126,7 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     # No opponent (playoff bye, eliminated): there's no matchup to win, so decisions compare
     # projected points instead of win probability (see _decision).
     base_win = win_probability(my_mean, my_var, opp_mean, opp_var) if has_opp else None
-    changes = {
-        "start": [{"name": by_id[pid]["player_name"], "slot": slot, "projected": by_id[pid]["projected_points"]}
-                  for pid, slot in best.items() if not by_id[pid]["is_starter"] and available(by_id[pid])],
-        "bench": [{"name": p["player_name"], "slot": p["lineup_slot"], "projected": p["projected_points"],
-                   "reason": None if available(p) else "bye" if p["on_bye"]
-                   else p.get("availability_reason") or p["injury_status"].lower()}
-                  for p in players if p["is_starter"] and p["player_id"] not in best],
-        "gain": round(sum(points(by_id[pid]) for pid in best) - sum(points(p) for p in players if p["is_starter"]), 2),
-    }
+    changes = lineup_changes(players, best, err_sd)
 
     # Pair each bench option (best first) with the weakest starter it could replace.
     pairs, used = {}, set()
@@ -209,6 +202,102 @@ def review(data: dict, team_id: int, accuracy: pl.DataFrame, usage: pl.DataFrame
     }
 
 
+def pair_replacements(benched: list[dict], starting: list[dict], best: dict[int, str]) -> dict[int, dict]:
+    """Benched ESPN starter id -> the newly started player who takes his place (fix F4, 2026-12-20).
+
+    The old code paired by slot, then by eligibility, one benched player at a time, so a FLEX
+    shuffle could pair the wrong two players ("projected -1.0 more points"). This tries every
+    pairing (rosters are small: a bitmask search) and keeps the one that pairs the most players,
+    then never shows a healthy player losing his spot to someone projected lower, then pairs
+    players who could fill each other's slot, then same-slot pairs."""
+    def score(b, s):
+        gap_ok = not available(b) or (s["projected_points"] or 0) >= (b["projected_points"] or 0)
+        return 1000 + 100 * gap_ok + 10 * (b["lineup_slot"] in s["eligible_slots"]) + (best[s["player_id"]] == b["lineup_slot"])
+
+    n = len(starting)
+    memo: dict[tuple[int, int], tuple[int, tuple]] = {}
+
+    def solve(i: int, used: int) -> tuple[int, tuple]:
+        if i == len(benched):
+            return 0, ()
+        if (i, used) not in memo:
+            opts = [solve(i + 1, used)]  # leave benched[i] unpaired
+            for j in range(n):
+                if not used >> j & 1:
+                    sub, picks = solve(i + 1, used | 1 << j)
+                    opts.append((sub + score(benched[i], starting[j]), ((i, j),) + picks))
+            memo[(i, used)] = max(opts, key=lambda o: o[0])
+        return memo[(i, used)]
+
+    return {benched[i]["player_id"]: starting[j] for i, j in solve(0, 0)[1]}
+
+
+def lineup_changes(players: list[dict], best: dict[int, str], err_sd: dict) -> dict:
+    """Who moves into and out of ESPN's current lineup, each with a plain reason.
+
+    Each ESPN starter who goes to the bench is paired with the player who effectively takes his
+    place (pair_replacements), so the reason names both: "Start Perine over Judkins: Judkins is
+    out for week 16 (ESPN: out)". When the newcomer can't play the benched player's slot, the
+    reason says who shifts slots to make room."""
+    by_id = {p["player_id"]: p for p in players}
+    points = lambda p: (p["projected_points"] or 0) if available(p) else 0
+    week = next((p.get("week") for p in players if p.get("week") is not None), None)
+    starting = [by_id[pid] for pid, slot in best.items() if not by_id[pid]["is_starter"] and available(by_id[pid])]
+    benched = [p for p in players if p["is_starter"] and p["player_id"] not in best]
+    replaced = pair_replacements(benched, starting, best)
+    moved = [p for p in players if p["is_starter"] and p["player_id"] in best and best[p["player_id"]] != p["lineup_slot"]]
+    shifts = [f"{p['player_name']} moves from {p['lineup_slot']} to {best[p['player_id']]}" for p in moved]
+    shift = ", ".join(shifts[:-1]) + " and " + shifts[-1] if len(shifts) > 1 else "".join(shifts)
+    # Slots where ESPN had no available starter: the only place "no healthy starter" is true.
+    open_slots = list(best.values())
+    for p in players:
+        if p["is_starter"] and available(p) and p["lineup_slot"] in open_slots:
+            open_slots.remove(p["lineup_slot"])
+
+    def why(b, s):
+        if s is None:
+            return out_text(b, week) if not available(b) else f"{b['player_name']} has a lower projection than the players starting instead"
+        cross = b["lineup_slot"] not in s["eligible_slots"]
+        note = (f"; {s['player_name']} can't play {b['lineup_slot']}, so " + (shift or "others shift")
+                + " to make room") if cross else ""
+        if not available(b):
+            return swap_text(s, b, None, week, benched_out=True) + note
+        gap = (s["projected_points"] or 0) - (b["projected_points"] or 0)
+        if gap < 0:  # a shuffle where the pair alone looks worse: never print a negative gap
+            return (f"Start {s['player_name']} in place of {b['player_name']} as part of a lineup shuffle"
+                    + (f": {shift}" if shift else "") + "; your lineup's projected total goes up")
+        flip = flip_probability(gap, err_sd.get(s["position"], DEFAULT_SD), err_sd.get(b["position"], DEFAULT_SD))
+        return swap_text(s, b, flip, week) + note
+
+    by_starter = {s["player_id"]: (b, why(b, s)) for b in benched for s in [replaced.get(b["player_id"])] if s}
+    # Open slots that no unpaired newcomer fills directly: the ones a shuffle fills.
+    shuffled_open = list(open_slots)
+    for s in starting:
+        if s["player_id"] not in by_starter and best[s["player_id"]] in shuffled_open:
+            shuffled_open.remove(best[s["player_id"]])
+
+    def no_pair(s):
+        slot = best[s["player_id"]]
+        if slot in open_slots:
+            return f"Start {s['player_name']}: your {slot} slot has no healthy starter"
+        return (f"Start {s['player_name']}: he fills an empty spot in your lineup (your "
+                f"{', '.join(shuffled_open) or 'lineup'} slot had no healthy starter)" + (f"; {shift}" if shift else ""))
+
+    return {
+        "start": [{"name": s["player_name"], "slot": best[s["player_id"]], "projected": s["projected_points"],
+                   "replaces": by_starter[s["player_id"]][0]["player_name"] if s["player_id"] in by_starter else None,
+                   "why": by_starter[s["player_id"]][1] if s["player_id"] in by_starter else no_pair(s)}
+                  for s in starting],
+        "bench": [{"name": p["player_name"], "slot": p["lineup_slot"], "projected": p["projected_points"],
+                   "reason": None if available(p) else "bye" if p["on_bye"]
+                   else p.get("availability_reason") or p["injury_status"].lower(),
+                   "replaced_by": replaced[p["player_id"]]["player_name"] if p["player_id"] in replaced else None,
+                   "why": why(p, replaced.get(p["player_id"]))}
+                  for p in benched],
+        "gain": round(sum(points(by_id[pid]) for pid in best) - sum(points(p) for p in players if p["is_starter"]), 2),
+    }
+
+
 def kickoff_text(t: datetime | None) -> str:
     """'Sun 8:20 PM' (game times are Eastern)."""
     return "" if t is None else t.strftime("%a %I:%M %p").replace(" 0", " ")
@@ -237,33 +326,39 @@ def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win, now, c
     # two options are within 2 points of win probability. Otherwise it's a note.
     notes = []
     if alt and flip >= close_call:
-        close = f"close call: {alt['player_name']} outscores {starter['player_name']} {flip:.0%} of the time"
+        close = (f"close call: {starter['player_name']} is projected {sp - ap:.1f} more points, but "
+                 f"{alt['player_name']} outscores him {flip:.0%} of the time")
         if swap_win is not None and swap_win > base_win - 0.02:
             flags.append(close)
         else:
             notes.append(close)
 
-    lean, reasons = starter["player_name"], []
+    # Every reason leads with the verdict ("Start X over Y: ...") and then the numbers (2026-12-20).
+    s_name, a_name = starter["player_name"], (alt["player_name"] if alt else None)
+    lean, reasons = s_name, []
     if alt:
         if flip >= close_call and swap_win is not None and swap_win > base_win + 0.005:
-            lean = alt["player_name"]
-            reasons.append(f"starting {alt['player_name']} raises your win probability "
-                           f"{base_win:.0%} -> {swap_win:.0%} (volatility vs your matchup outweighs "
-                           f"the {sp - ap:.1f}-point projection gap)")
+            lean = a_name
+            reasons.append(f"Start {a_name} over {s_name}: your win chance goes from {base_win:.0%} to "
+                           f"{swap_win:.0%}. {s_name} is projected {sp - ap:.1f} more points, but {a_name}'s "
+                           f"week-to-week swing suits this matchup better")
         elif flip >= close_call and base_win is None:
-            reasons.append(f"keep the higher projection ({sp - ap:.1f} points more); no matchup this week to "
-                           f"weigh volatility against")
+            reasons.append(f"Start {s_name} over {a_name}: projected {sp - ap:.1f} more points; no matchup this "
+                           f"week, so the higher projection wins ({a_name} beats him {flip:.0%} of the time)")
         elif flip >= close_call:
-            reasons.append(f"keep the higher projection: win probability {base_win:.0%} vs "
-                           f"{swap_win:.0%} with {alt['player_name']}")
+            same = f"{base_win:.0%}" == f"{swap_win:.0%}"
+            reasons.append(f"Start {s_name} over {a_name}: projected {sp - ap:.1f} more points"
+                           + (f"; your win chance is about the same either way ({base_win:.0%})" if same
+                              else f" and a better chance to win ({base_win:.0%} vs {swap_win:.0%} with {a_name})"))
         else:
-            reasons.append(f"{sp - ap:.1f}-point projection edge; {alt['player_name']} wins only {flip:.0%} of the time")
-        if lean == starter["player_name"] and uncertain and alt.get("availability") != "uncertain" and commit is None:
-            reasons.append(f"if {starter['player_name']} is ruled out, start {alt['player_name']}")
+            reasons.append(swap_text(starter, alt, flip))
+        if lean == s_name and uncertain and alt.get("availability") != "uncertain" and commit is None:
+            reasons.append(f"If {s_name} is ruled out, start {a_name}: {a_name} plays at the same time or later, "
+                           f"so you can wait for the news")
 
     if alt and commit is not None:
         # Can't wait for inactives: compare the backup with the starter weighted by his chance to play.
-        s, a = starter["player_name"], alt["player_name"]
+        s, a = s_name, a_name
         timing = (f"{s} plays {commit['starter_kickoff']}, after {a}'s {commit['backup_kickoff']} game locks, "
                   f"so you can't wait for his inactive status")
         odds = f"players listed {commit['tag']} play about {commit['play_prob']:.0%} of the time"
@@ -271,17 +366,18 @@ def _decision(slot, starter, alt, err_sd, close_call, base_win, swap_win, now, c
             # No matchup: compare expected points (his projection times his chance to play).
             keep_pts = commit["play_prob"] * sp
             lean = a if ap > keep_pts + 0.05 else s
-            reasons = [f"{timing}; {odds}",
+            other = s if lean == a else a
+            reasons = [f"Start {lean} over {other}: {timing}; {odds}",
                        f"expected points: {s} {keep_pts:.1f} ({sp:.1f} x {commit['play_prob']:.0%}) vs {a} {ap:.1f}"]
             commit = {**commit, "keep_pts": round(keep_pts, 2), "swap_pts": round(ap, 2)}
         elif swap_win > commit["keep_win"] + 0.005:
             lean = a
-            reasons = [f"{timing}; {odds}",
-                       f"starting {a} gives a {swap_win:.0%} chance to win vs {commit['keep_win']:.0%} with {s}"]
+            reasons = [f"Start {a} over {s}: {timing}; {odds}",
+                       f"{swap_win:.0%} chance to win with {a} vs {commit['keep_win']:.0%} with {s}"]
         else:
             lean = s
-            reasons = [f"{timing}; {odds}",
-                       f"still start {s}: {commit['keep_win']:.0%} chance to win vs {swap_win:.0%} with {a}",
+            reasons = [f"Start {s} over {a}: {timing}; {odds}",
+                       f"still the better bet: {commit['keep_win']:.0%} chance to win vs {swap_win:.0%} with {a}",
                        f"if news before {commit['backup_kickoff']} says he's out, start {a}"]
         if base_win is not None:
             commit = {**commit, "keep_win": round(commit["keep_win"], 3), "swap_win": round(swap_win, 3)}
